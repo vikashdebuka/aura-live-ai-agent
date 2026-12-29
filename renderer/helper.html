@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';"
+  />
+  <title>Aura Helper Creature</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: transparent;
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+      color: #f0f7ff;
+      user-select: none;
+    }
+    .helper-stage {
+      width: 100%; height: 100%;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: flex-end;
+      padding: 8px 10px 6px;
+      gap: 4px;
+    }
+    .helper-bubble {
+      width: 100%;
+      max-width: 192px;
+      padding: 7px 10px;
+      border-radius: 12px;
+      background: rgba(8, 17, 29, 0.86);
+      border: 1px solid rgba(125, 211, 252, 0.28);
+      backdrop-filter: blur(14px);
+      font-size: 10.5px;
+      line-height: 1.32;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+      animation: popIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .helper-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      margin-bottom: 3px;
+    }
+    .helper-name { font-weight: 700; font-size: 10.5px; letter-spacing: 0.04em; }
+    .helper-role { font-size: 9px; opacity: 0.72; text-transform: uppercase; letter-spacing: 0.05em; }
+    .helper-actions { display: flex; gap: 3px; opacity: 0.2; transition: opacity 0.2s; }
+    .helper-stage:hover .helper-actions { opacity: 1; }
+    .mini-btn {
+      width: 18px; height: 18px; border-radius: 50%; border: none;
+      background: rgba(255, 255, 255, 0.1); color: #d8ecff;
+      cursor: pointer; font-size: 10px; display: grid; place-items: center;
+    }
+    .mini-btn:hover { background: rgba(56, 232, 255, 0.28); }
+    .mini-btn.pinned { background: rgba(255, 200, 87, 0.3); color: #ffd97d; }
+    #helper-step {
+      color: rgba(215, 236, 252, 0.9);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #helper-canvas {
+      width: 122px; height: 122px;
+      display: block;
+      animation: popIn 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.4) translateY(12px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="helper-stage">
+    <div id="bubble" class="helper-bubble interactive">
+      <div class="helper-meta">
+        <div>
+          <span id="helper-name" class="helper-name">Helper</span>
+          <span id="helper-role" class="helper-role">Coder</span>
+        </div>
+        <div class="helper-actions">
+          <button id="pin-btn" class="mini-btn" title="Pin helper">📌</button>
+          <button id="close-btn" class="mini-btn" title="Dismiss back to Aura">×</button>
+        </div>
+      </div>
+      <div id="helper-step">Reporting to Aura...</div>
+    </div>
+    <canvas id="helper-canvas" class="interactive" width="160" height="160"></canvas>
+  </div>
+  <script src="orb.js"></script>
+  <script src="helper.js"></script>
+</body>
+</html>

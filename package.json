@@ -1,13 +1,13 @@
 {
   "name": "aura-live-ai-agent",
-  "version": "1.0.0",
-  "description": "Autonomous floating sky-spirit AI coding & desktop companion with zero app background.",
+  "version": "2.0.0",
+  "description": "Autonomous Boss AI desktop creature with a spawnable multi-creature team, zero app background, checkpoints, wake word, and Windows EXE.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
     "generate-icons": "node src/icon-generator.js",
-    "check": "node --check main.js && node --check preload.js && node --check src/agent-brain.js && node --check src/memory-store.js && node --check src/skills.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js",
+    "check": "node --check main.js && node --check preload.js && node --check helper-preload.js && node --check src/agent-brain.js && node --check src/checkpoints.js && node --check src/memory-store.js && node --check src/skills.js && node --check src/team-manager.js && node --check src/updater.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js && node --check renderer/helper.js",
     "test": "node tests/agent-brain.test.js",
     "prebuild": "npm run generate-icons && npm test",
     "build": "electron-builder",

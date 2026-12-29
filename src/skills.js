@@ -49,6 +49,52 @@ const APP_TARGETS = {
 };
 
 const SKILL_DECLARATIONS = [
+  // --- Boss Creature Team Orchestration ---
+  {
+    name: 'hire_agent',
+    description: 'Hire a specialized helper creature that spawns onto the user\'s desktop beside Aura and works in parallel on a subtask. Roles: coder, researcher, tester, vision, scribe.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        role: { type: 'STRING', description: 'One of: coder, researcher, tester, vision, scribe' },
+        task: { type: 'STRING', description: 'Clear subtask assignment for the hired creature.' },
+        name: { type: 'STRING', description: 'Optional cute custom name for this helper creature.' },
+        pin: { type: 'BOOLEAN', description: 'Keep the helper creature on screen after finishing.' }
+      },
+      required: ['role', 'task']
+    }
+  },
+  {
+    name: 'collect_team_results',
+    description: 'Wait for currently working helper creatures to finish and collect their reports and shared team board messages.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        wait: { type: 'BOOLEAN', description: 'Wait for active workers to finish (default true).' }
+      }
+    }
+  },
+  {
+    name: 'list_team',
+    description: 'List all active or pinned helper creatures currently on the desktop and their status.',
+    parameters: { type: 'OBJECT', properties: {} }
+  },
+  {
+    name: 'dismiss_agent',
+    description: 'Dismiss a helper creature back into Aura once its work is finished.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        agentId: { type: 'STRING', description: 'ID of the worker to dismiss, or "all" to dismiss all unpinned helpers.' }
+      },
+      required: ['agentId']
+    }
+  },
+  {
+    name: 'undo_last_edit',
+    description: 'Restore the last file edited or created by Aura or a helper creature from its automatic checkpoint.',
+    parameters: { type: 'OBJECT', properties: {} }
+  },
   // --- Autonomous Coding & Workspace Agent Tools ---
   {
     name: 'list_directory',
@@ -475,6 +521,11 @@ function runProcessCapture(cmd, args = [], timeoutMs = 8000) {
 
 function createSkillExecutor(adapters = {}) {
   const memory = adapters.memory;
+  const checkpoints = adapters.checkpoints || null;
+  const teamManager = adapters.teamManager || null;
+  const ownerId = adapters.ownerId || 'boss';
+  const ownerName = adapters.ownerName || 'Aura';
+  const allowedTools = Array.isArray(adapters.allowedTools) ? new Set(adapters.allowedTools) : null;
   const openExternal = adapters.openExternal || (async () => false);
   const readClipboard = adapters.readClipboard || (() => '');
   const writeClipboard = adapters.writeClipboard || (() => {});
@@ -489,16 +540,90 @@ function createSkillExecutor(adapters = {}) {
   ];
   const onPersonalityChange = adapters.onPersonalityChange || (() => {});
 
-  function applyFileWrite(resolvedPath, content) {
+  const scopedDeclarations = allowedTools
+    ? SKILL_DECLARATIONS.filter((d) => allowedTools.has(d.name))
+    : SKILL_DECLARATIONS;
+
+  function applyFileWrite(resolvedPath, content, author = ownerName, reason = '') {
+    if (checkpoints) {
+      checkpoints.recordBeforeWrite(resolvedPath, author, reason);
+    }
     fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
     fs.writeFileSync(resolvedPath, content, 'utf8');
     return { ok: true, bytes: Buffer.byteLength(content, 'utf8') };
   }
 
   async function execute(name, args = {}) {
+    if (allowedTools && !allowedTools.has(name)) {
+      return {
+        result: { ok: false, error: `${ownerName} does not have permission to use "${name}".` },
+        skill: 'Permissions',
+        action: null
+      };
+    }
+
     const workspaceDir = getWorkspaceDir();
 
     switch (name) {
+      case 'hire_agent': {
+        if (!teamManager) {
+          return { result: { ok: false, error: 'Team manager unavailable.' }, skill: 'Team', action: null };
+        }
+        const hired = teamManager.hireAgent({
+          role: args.role || 'coder',
+          task: args.task || 'Help Aura with the current task',
+          name: args.name,
+          pin: Boolean(args.pin),
+          isDemo: Boolean(adapters.isDemoMode && adapters.isDemoMode())
+        });
+        if (!hired.ok) return { result: hired, skill: 'Team', action: null };
+        return {
+          result: { ok: true, worker: hired.worker },
+          skill: 'Team',
+          step: `Hired ${hired.worker.name} (${hired.worker.roleLabel})`,
+          action: { type: 'worker_spawned', worker: hired.worker }
+        };
+      }
+
+      case 'collect_team_results': {
+        if (!teamManager) {
+          return { result: { ok: false, error: 'Team manager unavailable.' }, skill: 'Team', action: null };
+        }
+        const collected = await teamManager.collectResults({ wait: args.wait !== false });
+        return {
+          result: { ok: true, ...collected },
+          skill: 'Team',
+          step: `Collected reports from ${collected.workers.length} helper(s)`,
+          action: null
+        };
+      }
+
+      case 'list_team': {
+        if (!teamManager) return { result: { ok: true, workers: [] }, skill: 'Team', action: null };
+        const workers = teamManager.listWorkers();
+        return { result: { ok: true, count: workers.length, workers }, skill: 'Team', step: `Checked team (${workers.length} active)`, action: null };
+      }
+
+      case 'dismiss_agent': {
+        if (!teamManager) return { result: { ok: false, error: 'Team manager unavailable.' }, skill: 'Team', action: null };
+        if (String(args.agentId || '').toLowerCase() === 'all') {
+          const removed = teamManager.dismissAll(true);
+          return { result: { ok: true, dismissed: removed }, skill: 'Team', step: `Dismissed ${removed.length} helper(s)`, action: null };
+        }
+        const res = teamManager.dismissWorker(args.agentId);
+        return { result: res, skill: 'Team', step: res.ok ? `Dismissed ${res.name}` : 'Agent not found', action: null };
+      }
+
+      case 'undo_last_edit': {
+        if (!checkpoints) return { result: { ok: false, error: 'Undo checkpoints unavailable.' }, skill: 'Undo', action: null };
+        const undone = checkpoints.undoLast();
+        return {
+          result: undone,
+          skill: 'Undo',
+          step: undone.ok ? `Undid ${undone.restored}` : undone.error,
+          action: undone.ok ? { type: 'undone', fileName: undone.restored } : null
+        };
+      }
       case 'list_directory': {
         if (!workspaceDir) {
           return { result: { ok: false, error: 'No workspace folder selected yet. Pick one in Settings.' }, skill: 'Workspace', action: null };
@@ -579,7 +704,13 @@ function createSkillExecutor(adapters = {}) {
         const rel = path.relative(workspaceDir, resolved);
         const reason = String(args.reason || `Write ${rel}`).trim();
         if (getAutoEdit()) {
-          applyFileWrite(resolved, content);
+          if (teamManager) {
+            const lock = teamManager.acquireFileLock(resolved, ownerId);
+            if (!lock.ok) {
+              return { result: { ok: false, error: `${rel} is currently locked by another helper creature.` }, skill: 'Write File', action: null };
+            }
+          }
+          applyFileWrite(resolved, content, ownerName, reason);
           return {
             result: { ok: true, filePath: rel, bytes: Buffer.byteLength(content, 'utf8'), applied: true },
             skill: 'Write File',
@@ -621,7 +752,13 @@ function createSkillExecutor(adapters = {}) {
         const rel = path.relative(workspaceDir, resolved);
         const reason = String(args.reason || `Edit ${rel}`).trim();
         if (getAutoEdit()) {
-          applyFileWrite(resolved, updated);
+          if (teamManager) {
+            const lock = teamManager.acquireFileLock(resolved, ownerId);
+            if (!lock.ok) {
+              return { result: { ok: false, error: `${rel} is currently locked by another helper creature.` }, skill: 'Edit File', action: null };
+            }
+          }
+          applyFileWrite(resolved, updated, ownerName, reason);
           return {
             result: { ok: true, filePath: rel, applied: true },
             skill: 'Edit File',
@@ -836,7 +973,7 @@ function createSkillExecutor(adapters = {}) {
   }
 
   return {
-    declarations: SKILL_DECLARATIONS,
+    declarations: scopedDeclarations,
     execute,
     applyFileWrite,
     resolveWorkspacePath,

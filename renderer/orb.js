@@ -83,10 +83,62 @@
    * high-DPI canvas: blinking cursor-tracking eyes, reactive ears, fluttering
    * wisp wings, waving paws, animated mouth, and state-driven sparkle FX.
    */
+  const ROLE_THEMES = {
+    boss: {
+      bodyTop: [242, 252, 255],
+      bodyMid: [152, 226, 250],
+      bodyBot: [52, 148, 212],
+      accent: [56, 232, 255],
+      earInner: [110, 236, 255],
+      glow: [56, 214, 255]
+    },
+    coder: {
+      bodyTop: [232, 244, 255],
+      bodyMid: [118, 178, 255],
+      bodyBot: [34, 88, 198],
+      accent: [91, 157, 255],
+      earInner: [128, 196, 255],
+      glow: [82, 148, 255]
+    },
+    researcher: {
+      bodyTop: [236, 255, 246],
+      bodyMid: [122, 236, 192],
+      bodyBot: [24, 146, 108],
+      accent: [46, 230, 166],
+      earInner: [108, 255, 204],
+      glow: [46, 230, 166]
+    },
+    tester: {
+      bodyTop: [255, 248, 228],
+      bodyMid: [255, 214, 118],
+      bodyBot: [198, 122, 32],
+      accent: [255, 200, 87],
+      earInner: [255, 224, 130],
+      glow: [255, 196, 78]
+    },
+    vision: {
+      bodyTop: [255, 240, 248],
+      bodyMid: [255, 162, 204],
+      bodyBot: [198, 68, 132],
+      accent: [255, 126, 182],
+      earInner: [255, 174, 212],
+      glow: [255, 116, 178]
+    },
+    scribe: {
+      bodyTop: [246, 250, 255],
+      bodyMid: [190, 216, 244],
+      bodyBot: [92, 128, 174],
+      accent: [194, 223, 255],
+      earInner: [212, 234, 255],
+      glow: [172, 210, 252]
+    }
+  };
+
   class HolographicOrb {
-    constructor(canvas) {
+    constructor(canvas, options = {}) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
+      this.role = ROLE_THEMES[options.role] ? options.role : 'boss';
       this.state = 'idle';
       this.audioLevel = 0;
       this.smoothAudio = 0;
@@ -149,6 +201,12 @@
       this.height = height;
     }
 
+    setRole(role) {
+      if (ROLE_THEMES[role]) {
+        this.role = role;
+      }
+    }
+
     setState(state) {
       if (!STATE_PALETTES[state]) return;
       if (this.state !== state) {
@@ -209,7 +267,11 @@
     }
 
     update(dt) {
-      const target = STATE_PALETTES[this.state] || STATE_PALETTES.idle;
+      const baseTarget = STATE_PALETTES[this.state] || STATE_PALETTES.idle;
+      const roleTheme = ROLE_THEMES[this.role] || ROLE_THEMES.boss;
+      const target = (this.state === 'idle' || this.state === 'speaking')
+        ? { ...baseTarget, ...roleTheme }
+        : baseTarget;
       const blend = 1 - Math.exp(-dt * 6);
       lerpRgb(this.colors.bodyTop, target.bodyTop, blend);
       lerpRgb(this.colors.bodyMid, target.bodyMid, blend);
@@ -599,6 +661,95 @@
       // Expressive blinking cursor-tracking eyes
       this.drawEye(ctx, -14.5, -10.5, true);
       this.drawEye(ctx, 14.5, -10.5, false);
+
+      // Role-specific signature accessory (Boss crown, Coder glasses, etc.)
+      if (this.role === 'boss') {
+        ctx.save();
+        ctx.translate(0, -45 + Math.sin(this.phase * 2.5) * 1.4);
+        ctx.fillStyle = '#ffd55c';
+        ctx.strokeStyle = '#c88719';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-12, 6);
+        ctx.lineTo(-14, -7);
+        ctx.lineTo(-5, -1);
+        ctx.lineTo(0, -11);
+        ctx.lineTo(5, -1);
+        ctx.lineTo(14, -7);
+        ctx.lineTo(12, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#5eeeff';
+        ctx.beginPath();
+        ctx.arc(0, -1.5, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (this.role === 'coder') {
+        ctx.save();
+        ctx.strokeStyle = '#0e223d';
+        ctx.fillStyle = 'rgba(130, 224, 255, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-25, -19, 19, 16, 5);
+        ctx.roundRect(6, -19, 19, 16, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-6, -11);
+        ctx.lineTo(6, -11);
+        ctx.stroke();
+        ctx.restore();
+      } else if (this.role === 'researcher') {
+        ctx.save();
+        ctx.translate(0, -42);
+        ctx.strokeStyle = '#149a68';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 6);
+        ctx.quadraticCurveTo(2, -4, 0, -10);
+        ctx.stroke();
+        ctx.fillStyle = '#38f0a8';
+        ctx.beginPath();
+        ctx.ellipse(-7, -10, 7.5, 4.2, -0.45, 0, Math.PI * 2);
+        ctx.ellipse(7, -12, 7.5, 4.2, 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (this.role === 'tester') {
+        ctx.save();
+        ctx.translate(0, 27);
+        ctx.fillStyle = '#ffd052';
+        ctx.strokeStyle = '#9c6308';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -8);
+        ctx.lineTo(7, -4);
+        ctx.lineTo(5.5, 4);
+        ctx.lineTo(0, 8.5);
+        ctx.lineTo(-5.5, 4);
+        ctx.lineTo(-7, -4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else if (this.role === 'vision') {
+        this.drawFourPointStar(ctx, 0, -46 + Math.sin(this.phase * 4) * 1.5, 8.5, '#ff88c0');
+      } else if (this.role === 'scribe') {
+        ctx.save();
+        ctx.translate(38, -22 + Math.sin(this.phase * 3) * 3);
+        ctx.rotate(0.45);
+        ctx.fillStyle = '#e8f4ff';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 5, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#486c9a';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(0, 12);
+        ctx.lineTo(0, -11);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Animated mouth
       this.drawMouth(ctx);

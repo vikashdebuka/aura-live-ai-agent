@@ -261,6 +261,90 @@
       this.isListening = false;
       this.stopMicMeter();
     }
+
+    playWakeChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(660, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(990, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.26);
+        setTimeout(() => ctx.close().catch(() => {}), 350);
+      } catch {
+        // chime optional
+      }
+    }
+
+    startWakeWord(onWake) {
+      this.wakeWordEnabled = true;
+      this.onWake = onWake || (() => {});
+      if (!this.sttSupported || this.wakeRec || this.isListening || this.isSpeaking) return false;
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const rec = new SpeechRec();
+      rec.lang = 'en-US';
+      rec.interimResults = true;
+      rec.continuous = true;
+
+      rec.onresult = (event) => {
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const phrase = String(event.results[i][0].transcript || '').toLowerCase();
+          if (/\b(?:hey aura|ok aura|okay aura|wake up aura|hi aura)\b/.test(phrase)) {
+            this.stopWakeWord(true);
+            this.playWakeChime();
+            this.onWake();
+            return;
+          }
+        }
+      };
+
+      rec.onerror = (event) => {
+        if (event && (event.error === 'not-allowed' || event.error === 'service-not-allowed')) {
+          this.wakeWordEnabled = false;
+        }
+      };
+
+      rec.onend = () => {
+        this.wakeRec = null;
+        if (this.wakeWordEnabled && !this.isListening && !this.isSpeaking) {
+          setTimeout(() => {
+            if (this.wakeWordEnabled && !this.wakeRec && !this.isListening && !this.isSpeaking) {
+              this.startWakeWord(this.onWake);
+            }
+          }, 900);
+        }
+      };
+
+      this.wakeRec = rec;
+      try {
+        rec.start();
+        return true;
+      } catch {
+        this.wakeRec = null;
+        return false;
+      }
+    }
+
+    stopWakeWord(temporary = false) {
+      if (!temporary) this.wakeWordEnabled = false;
+      if (this.wakeRec) {
+        try {
+          this.wakeRec.stop();
+        } catch {
+          // ignore
+        }
+        this.wakeRec = null;
+      }
+    }
   }
 
   window.VoiceEngine = VoiceEngine;

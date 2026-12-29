@@ -72,6 +72,9 @@ class AgentBrain {
     this.memory = options.memory || null;
     this.getWorkspaceDir = options.getWorkspaceDir || (() => '');
     this.onStep = options.onStep || (() => {});
+    this.onUsage = options.onUsage || (() => {});
+    this.agentName = options.agentName || 'Aura';
+    this.isWorker = Boolean(options.isWorker);
     this.history = [];
     this.jokeIndex = 0;
   }
@@ -88,11 +91,18 @@ class AgentBrain {
 
   buildSystemInstruction() {
     const ws = this.getWorkspaceDir();
+    if (this.isWorker) {
+      return [
+        `You are ${this.agentName}, a specialized helper creature reporting directly to Aura (the Boss).`,
+        'Use only your assigned tools carefully, keep updates crisp, and return clear findings to Aura.',
+        ws ? `Active workspace directory: ${ws}` : ''
+      ].filter(Boolean).join(' ');
+    }
     const parts = [
-      'You are Aura, a powerful autonomous AI coding & desktop agent embodied as a glowing sky-spirit creature floating directly on the user\'s screen with no app background.',
+      'You are Aura, the BOSS of an autonomous AI creature team floating directly on the user\'s desktop with no app background.',
       PERSONALITY_PROMPTS[this.personality] || PERSONALITY_PROMPTS.buddy,
-      'You can perform full software-engineering work like inspecting directories (list_directory), searching code (search_code), reading line-numbered files (read_file), creating files (write_file), making targeted patches (edit_file), proposing terminal commands (run_terminal_command), and fetching documentation URLs (web_fetch_url).',
-      'You also have full desktop companion skills: open apps/URLs, control media/volume, take screenshots (look_at_screen), search local files, web search, timers/reminders/Pomodoros, clipboard read/write, long-term memory, and switching personality modes.',
+      'For multi-part or parallel tasks, you can hire specialized mini-creatures beside you using hire_agent (roles: coder, researcher, tester, vision, scribe), then collect_team_results to synthesize one final crisp answer for the user, and dismiss_agent when finished.',
+      'You also have full direct tools: list_directory, search_code, read_file, write_file, edit_file, undo_last_edit, run_terminal_command, web_fetch_url, open_app_or_url, control_media_volume, look_at_screen, search_local_files, web_search, set_timer_or_reminder, read_clipboard, write_clipboard, remember_fact, recall_memory, forget_fact, and switch_personality.',
       ws ? `Active workspace directory: ${ws}` : 'No workspace folder is currently selected; ask the user to pick one in Settings before editing project files.',
       'Be methodical: inspect files before editing, verify after changes, and keep spoken answers crisp and free of markdown clutter unless code is requested.'
     ];
@@ -190,6 +200,13 @@ class AgentBrain {
           ? payload.error.message
           : `Gemini returned HTTP ${response.status}.`;
         throw new Error(apiMessage);
+      }
+      if (payload && payload.usageMetadata) {
+        this.onUsage({
+          promptTokens: payload.usageMetadata.promptTokenCount || 0,
+          outputTokens: payload.usageMetadata.candidatesTokenCount || 0,
+          totalTokens: payload.usageMetadata.totalTokenCount || 0
+        }, this.agentName);
       }
       return payload;
     } catch (err) {
@@ -301,8 +318,44 @@ class AgentBrain {
     let skill = null;
     let text = '';
 
+    // 0. Creature Team hiring, status, dismiss, and Undo in Demo Mode
+    if (/\bhire\b/i.test(prompt) && this.skills) {
+      const roles = [];
+      if (/research/i.test(lower)) roles.push('researcher');
+      if (/coder|dev|engineer|builder/i.test(lower)) roles.push('coder');
+      if (/test|qa|debug/i.test(lower)) roles.push('tester');
+      if (/vision|design|ui/i.test(lower)) roles.push('vision');
+      if (/scribe|writer|doc/i.test(lower)) roles.push('scribe');
+      if (!roles.length) roles.push('coder');
+      skill = 'Team';
+      const hiredNames = [];
+      for (const role of roles.slice(0, 3)) {
+        const res = await this.skills.execute('hire_agent', { role, task: prompt });
+        if (res.step) steps.push(res.step);
+        if (res.action) actions.push(res.action);
+        if (res.result && res.result.ok) hiredNames.push(`${res.result.worker.name} (${res.result.worker.roleLabel})`);
+      }
+      text = hiredNames.length
+        ? `Team assembled! I hired ${hiredNames.join(' and ')} to work right beside me.`
+        : 'Team is already full — dismiss a helper first.';
+    } else if (/\bteam status\b|\bwho(?:'s| is) on (?:the|my) team\b|\blist team\b/.test(lower) && this.skills) {
+      skill = 'Team';
+      const res = await this.skills.execute('list_team', {});
+      text = res.result.count > 0
+        ? `Active team (${res.result.count}): ${res.result.workers.map((w) => `${w.name} (${w.roleLabel}: ${w.status})`).join(', ')}.`
+        : 'No helper creatures active right now. Say "hire a researcher and coder" anytime!';
+    } else if (/\bdismiss\s+(?:the\s+)?(?:team|all|helpers?)\b/.test(lower) && this.skills) {
+      skill = 'Team';
+      const res = await this.skills.execute('dismiss_agent', { agentId: 'all' });
+      text = `Dismissed ${(res.result.dismissed || []).length} helper creature(s) back into Aura.`;
+    } else if (/^undo\b|\bundo last edit\b/.test(lower) && this.skills) {
+      skill = 'Undo';
+      const res = await this.skills.execute('undo_last_edit', {});
+      if (res.step) steps.push(res.step);
+      text = res.result.ok ? `Undid my last change to ${res.result.restored}!` : res.result.error;
+    }
     // 1. Coding Agent Demo Commands (work inside active workspace even without API key!)
-    if (/^(?:list|show)\s+(?:workspace|project|directory|folder|files?)$/i.test(prompt.trim()) && this.skills) {
+    else if (/^(?:list|show)\s+(?:workspace|project|directory|folder|files?)$/i.test(prompt.trim()) && this.skills) {
       skill = 'Workspace';
       const res = await this.skills.execute('list_directory', { maxDepth: 2 });
       if (res.step) steps.push(res.step);

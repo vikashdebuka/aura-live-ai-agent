@@ -60,11 +60,19 @@
         </label>
 
         <label class="field">
-          <span class="field-label">Gemini Model</span>
+          <span class="field-label">Boss Model (Aura)</span>
           <select id="model-select">
             <option value="gemini-2.5-flash">gemini-2.5-flash (Fast &amp; Vision)</option>
             <option value="gemini-2.5-pro">gemini-2.5-pro (Deep Reasoning)</option>
             <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Helper Creature Model (Fast &amp; Cheap)</span>
+          <select id="worker-model-select">
+            <option value="gemini-2.0-flash">gemini-2.0-flash (Fast Swarm)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash (Smart Swarm)</option>
           </select>
         </label>
 
@@ -83,6 +91,11 @@
         </label>
 
         <label class="toggle-row">
+          <span>Wake word ("Hey Aura")</span>
+          <input id="wake-word-toggle" type="checkbox" />
+        </label>
+
+        <label class="toggle-row">
           <span>Greet me when opened</span>
           <input id="auto-greet-toggle" type="checkbox" checked />
         </label>
@@ -95,6 +108,11 @@
         <div class="memory-summary">
           <span id="memory-stats">Memory: 0 notes • 0 Pomodoros</span>
           <button id="clear-notes-btn" class="text-danger-btn" type="button">Clear Memory</button>
+        </div>
+
+        <div class="memory-summary">
+          <span id="usage-stats">Tokens: 0 (0 calls)</span>
+          <button id="check-update-btn" class="inline-link-btn" type="button">Check Updates</button>
         </div>
       </div>
 
@@ -128,6 +146,7 @@
       <div class="bubble-meta">
         <span class="agent-name">AURA</span>
         <span id="state-label" class="state-label">Ready</span>
+        <span id="team-pill" class="skill-pill hidden">Team: 0</span>
         <span id="skill-pill" class="skill-pill hidden"></span>
         <span id="mode-pill" class="mode-pill">Demo</span>
       </div>
@@ -158,6 +177,17 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="9" y="2" width="6" height="12" rx="3" />
             <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+          </svg>
+        </button>
+        <button id="hire-btn" class="icon-btn" title="Hire a helper creature" aria-label="Hire helper">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+        <button id="undo-btn" class="icon-btn" title="Undo last file edit" aria-label="Undo last edit">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 14L4 9l5-5" />
+            <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
           </svg>
         </button>
         <button id="screen-btn" class="icon-btn" title="Look at my screen" aria-label="Look at screen">

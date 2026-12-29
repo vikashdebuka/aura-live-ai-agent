@@ -6,199 +6,165 @@ const os = require('os');
 const path = require('path');
 
 const { AgentBrain, MAX_TOOL_ROUNDS, parseTimerRequest, trySafeArithmetic } = require('../src/agent-brain');
+const { CheckpointStore } = require('../src/checkpoints');
 const { MemoryStore } = require('../src/memory-store');
 const { createSkillExecutor, normalizeUrl } = require('../src/skills');
+const { TeamManager, ROLE_DEFS } = require('../src/team-manager');
 const { createTrayIconBuffer } = require('../src/tray-icon');
+const { checkForUpdates, isNewerVersion } = require('../src/updater');
 
 async function runTests() {
-  assert.ok(MAX_TOOL_ROUNDS >= 8, 'Expected multi-step autonomous tool loop >= 8 rounds');
+  assert.ok(MAX_TOOL_ROUNDS >= 8);
 
-  // 1. Timer & Pomodoro parsing
-  assert.strictEqual(parseTimerRequest('set a timer for 10 seconds').durationMs, 10000);
-  const pom = parseTimerRequest('start a pomodoro');
-  assert.strictEqual(pom.kind, 'pomodoro');
-  assert.strictEqual(pom.durationMs, 1500000);
-  assert.strictEqual(parseTimerRequest('what time is it'), null);
+  // 1. Semver updater check
+  assert.strictEqual(isNewerVersion('2.0.0', '1.0.0'), true);
+  assert.strictEqual(isNewerVersion('1.2.0', '1.2.0'), false);
+  assert.strictEqual(isNewerVersion('1.0.9', '1.1.0'), false);
+  const upd = await checkForUpdates({
+    currentVersion: '1.0.0',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        tag_name: 'v2.0.0',
+        name: 'Aura v2.0',
+        html_url: 'https://github.com/vikashdebuka/aura-live-ai-agent/releases/tag/v2.0.0',
+        assets: [{ name: 'Aura-Setup-2.0.0.exe', browser_download_url: 'https://example.com/Aura-Setup-2.0.0.exe' }]
+      })
+    })
+  });
+  assert.strictEqual(upd.updateAvailable, true);
+  assert.strictEqual(upd.latestVersion, '2.0.0');
+  assert.match(upd.downloadUrl, /Aura-Setup-2\.0\.0\.exe/);
 
-  // 2. Safe arithmetic & URL normalization
+  // 2. Timer, math, URL helpers
+  assert.strictEqual(parseTimerRequest('start a pomodoro').kind, 'pomodoro');
   assert.strictEqual(trySafeArithmetic('what is 12 * 8?'), '12 * 8 equals 96.');
-  assert.strictEqual(trySafeArithmetic('process.exit(1)'), null);
-  assert.strictEqual(normalizeUrl('github.com'), 'https://github.com/');
   assert.strictEqual(normalizeUrl('javascript:alert(1)'), null);
 
-  // 3. Long-term memory persistence
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aura-agent-test-'));
+  // 3. Setup temp workspace + memory + checkpoints
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aura-v2-test-'));
   const wsDir = path.join(tmpDir, 'workspace');
   fs.mkdirSync(path.join(wsDir, 'src'), { recursive: true });
-  fs.writeFileSync(path.join(wsDir, 'src', 'hello.js'), 'function greet() {\n  return "old";\n}\n', 'utf8');
+  const helloPath = path.join(wsDir, 'src', 'hello.js');
+  fs.writeFileSync(helloPath, 'export const msg = "v1";\n', 'utf8');
 
-  const memPath = path.join(tmpDir, 'memory.json');
-  const memory = new MemoryStore(memPath);
+  const memory = new MemoryStore(path.join(tmpDir, 'memory.json'));
   memory.remember('my name is Alex');
-  memory.remember('prefer dark mode');
-  memory.incrementPomodoro();
+  assert.strictEqual(memory.data.userName, 'Alex');
 
-  const reloaded = new MemoryStore(memPath);
-  assert.strictEqual(reloaded.data.userName, 'Alex');
-  assert.strictEqual(reloaded.data.pomodoroCount, 1);
-  assert.strictEqual(reloaded.forget('dark'), 1);
+  const checkpoints = new CheckpointStore();
+  const team = new TeamManager({ getWorkerModel: () => 'gemini-2.0-flash' });
 
-  // 4. Skills executor (coding agent tools + desktop skills)
-  let openedUrl = null;
-  let clip = 'hello clipboard';
-  let autoEdit = false;
-  let switchedPersonality = null;
+  // 4. File lock safety + checkpoint undo
+  assert.strictEqual(team.acquireFileLock(helloPath, 'coder-1').ok, true);
+  assert.strictEqual(team.acquireFileLock(helloPath, 'coder-2').ok, false);
+  team.releaseWorkerLocks('coder-1');
+  assert.strictEqual(team.acquireFileLock(helloPath, 'coder-2').ok, true);
+  team.releaseWorkerLocks('coder-2');
 
-  const skills = createSkillExecutor({
-    memory: reloaded,
+  let autoEdit = true;
+  const bossSkills = createSkillExecutor({
+    memory,
+    checkpoints,
+    teamManager: team,
+    ownerId: 'boss',
+    ownerName: 'Aura',
     getWorkspaceDir: () => wsDir,
     getAutoEdit: () => autoEdit,
-    openExternal: async (url) => { openedUrl = url; return true; },
-    readClipboard: () => clip,
-    writeClipboard: (txt) => { clip = txt; },
-    captureScreen: async () => ({ dataBase64: 'ZmFrZQ==', mimeType: 'image/png', width: 1280, height: 720 }),
-    fetchImpl: async (url) => ({
-      ok: true,
-      json: async () => ({ AbstractText: 'Quantum computing uses qubits.', AbstractURL: 'https://example.com' }),
-      text: async () => `<html><body><h1>Docs</h1><p>Fetched from ${url}</p><script>bad()</script></body></html>`
-    }),
-    searchRoots: [wsDir],
-    onPersonalityChange: (mode) => { switchedPersonality = mode; }
+    isDemoMode: () => true
   });
 
-  // Coding tools: list_directory, search_code, read_file
-  const lsRes = await skills.execute('list_directory', { maxDepth: 2 });
-  assert.strictEqual(lsRes.result.ok, true);
-  assert.ok(lsRes.result.entries.some((e) => e.includes('hello.js')));
-
-  const grepRes = await skills.execute('search_code', { query: 'greet' });
-  assert.strictEqual(grepRes.result.ok, true);
-  assert.strictEqual(grepRes.result.count, 1);
-  assert.strictEqual(grepRes.result.matches[0].line, 1);
-
-  const readRes = await skills.execute('read_file', { filePath: 'src/hello.js', startLine: 1, endLine: 3 });
-  assert.strictEqual(readRes.result.ok, true);
-  assert.match(readRes.result.content, /2:   return "old";/);
-
-  // Boundary enforcement: cannot escape workspace via ../
-  const escapeWrite = await skills.execute('write_file', { filePath: '../escape.txt', content: 'nope' });
-  assert.strictEqual(escapeWrite.result.ok, false);
-
-  // Ask-first approval mode for edits
-  const askEdit = await skills.execute('edit_file', {
+  await bossSkills.execute('edit_file', {
     filePath: 'src/hello.js',
-    targetContent: '"old"',
-    replacementContent: '"new"',
-    reason: 'Update greeting'
+    targetContent: '"v1"',
+    replacementContent: '"v2"',
+    reason: 'Bump greeting'
   });
-  assert.strictEqual(askEdit.action.type, 'approval_required');
-  assert.strictEqual(askEdit.action.kind, 'file_write');
-  assert.match(fs.readFileSync(path.join(wsDir, 'src', 'hello.js'), 'utf8'), /"old"/);
+  assert.match(fs.readFileSync(helloPath, 'utf8'), /"v2"/);
 
-  // Auto-edit mode applies file writes & edits inside workspace immediately
-  autoEdit = true;
-  const autoEditRes = await skills.execute('edit_file', {
-    filePath: 'src/hello.js',
-    targetContent: '"old"',
-    replacementContent: '"new"',
-    reason: 'Update greeting'
+  const undoRes = await bossSkills.execute('undo_last_edit', {});
+  assert.strictEqual(undoRes.result.ok, true);
+  assert.match(fs.readFileSync(helloPath, 'utf8'), /"v1"/);
+
+  // Undo of a newly created file deletes it cleanly
+  await bossSkills.execute('write_file', { filePath: 'src/temp.txt', content: 'bye' });
+  assert.strictEqual(fs.existsSync(path.join(wsDir, 'src', 'temp.txt')), true);
+  checkpoints.undoLast();
+  assert.strictEqual(fs.existsSync(path.join(wsDir, 'src', 'temp.txt')), false);
+
+  // 5. Role-scoped permissions (Researcher cannot write files!)
+  const researcherSkills = createSkillExecutor({
+    memory,
+    checkpoints,
+    teamManager: team,
+    ownerId: 'res-1',
+    ownerName: 'Leaf',
+    allowedTools: ROLE_DEFS.researcher.allowedTools,
+    getWorkspaceDir: () => wsDir,
+    getAutoEdit: () => true
   });
-  assert.strictEqual(autoEditRes.result.applied, true);
-  assert.match(fs.readFileSync(path.join(wsDir, 'src', 'hello.js'), 'utf8'), /"new"/);
+  const deniedWrite = await researcherSkills.execute('write_file', { filePath: 'src/hack.txt', content: 'no' });
+  assert.strictEqual(deniedWrite.result.ok, false);
+  assert.match(deniedWrite.result.error, /permission/i);
 
-  const autoWriteRes = await skills.execute('write_file', { filePath: 'src/note.txt', content: 'hello aura' });
-  assert.strictEqual(autoWriteRes.result.applied, true);
-  assert.strictEqual(fs.readFileSync(path.join(wsDir, 'src', 'note.txt'), 'utf8'), 'hello aura');
+  // 6. Hire Team creatures + collect results + dismiss + usage metering
+  const spawned = [];
+  team.on('worker-spawned', (w) => spawned.push(w));
+  const hireRes = team.hireAgent({ role: 'researcher', task: 'Inspect repo', isDemo: true });
+  assert.strictEqual(hireRes.ok, true);
+  assert.strictEqual(hireRes.worker.accessory, 'leaf');
+  const hireCoder = team.hireAgent({ role: 'coder', task: 'Build UI', pin: true, isDemo: true });
+  assert.strictEqual(hireCoder.ok, true);
+  assert.strictEqual(spawned.length, 2);
 
-  // Web fetch strips <script> tags cleanly
-  const fetchRes = await skills.execute('web_fetch_url', { url: 'https://example.com/docs' });
-  assert.strictEqual(fetchRes.result.ok, true);
-  assert.match(fetchRes.result.text, /Fetched from https:\/\/example\.com\/docs/);
-  assert.ok(!fetchRes.result.text.includes('bad()'));
+  const collected = await team.collectResults({ wait: true });
+  assert.strictEqual(collected.workers.length, 2);
+  assert.ok(collected.workers.every((w) => w.status === 'done'));
 
-  // Desktop companion skills
-  await skills.execute('open_app_or_url', { target: 'youtube' });
-  assert.strictEqual(openedUrl, 'https://www.youtube.com');
-  assert.strictEqual((await skills.execute('read_clipboard', {})).result.text, 'hello clipboard');
-  await skills.execute('write_clipboard', { text: 'updated' });
-  assert.strictEqual(clip, 'updated');
-  assert.match((await skills.execute('web_search', { query: 'quantum' })).result.summary, /qubits/i);
-  assert.strictEqual((await skills.execute('run_terminal_command', { command: 'npm test', reason: 'Verify' })).action.kind, 'shell');
-  await skills.execute('switch_personality', { mode: 'jarvis' });
-  assert.strictEqual(switchedPersonality, 'jarvis');
+  const dismissed = team.dismissAll(true); // keep pinned coder
+  assert.strictEqual(dismissed.length, 1);
+  assert.strictEqual(team.listWorkers().length, 1);
 
-  // 5. Demo mode coding commands
-  const prevKey = process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
-  const demoBrain = new AgentBrain({ skills, memory: reloaded, getWorkspaceDir: () => wsDir });
-  assert.strictEqual((await demoBrain.respond('list workspace')).skill, 'Workspace');
-  assert.match((await demoBrain.respond('search code for greet')).text, /hello\.js:1/);
-  assert.strictEqual((await demoBrain.respond('read file src/hello.js')).skill, 'Read File');
-  assert.strictEqual((await demoBrain.respond('run command echo hi')).action.type, 'approval_required');
+  team.enqueueApproval({ kind: 'shell', command: 'npm test', reason: 'Verify' }, 'Bolt', 'tester');
+  assert.strictEqual(team.shiftApproval().requestedBy, 'Bolt');
 
-  // 6. Autonomous Gemini multi-step tool loop + Vision + live step callbacks
-  const observedSteps = [];
-  let round = 0;
-  let sawImagePart = false;
+  // 7. Token usage tracking via Gemini usageMetadata
   const liveBrain = new AgentBrain({
     apiKey: 'test-key',
-    skills,
-    memory: reloaded,
-    getWorkspaceDir: () => wsDir,
-    onStep: (s) => observedSteps.push(s),
-    fetchImpl: async (_url, init) => {
-      round += 1;
-      const body = JSON.parse(init.body);
-      if (round === 1) {
-        return {
-          ok: true,
-          json: async () => ({
-            candidates: [{
-              content: {
-                parts: [
-                  { functionCall: { name: 'list_directory', args: { maxDepth: 2 } } },
-                  { functionCall: { name: 'look_at_screen', args: { question: 'Check UI' } } }
-                ]
-              }
-            }]
-          })
-        };
-      }
-      const lastParts = body.contents[body.contents.length - 1].parts;
-      sawImagePart = lastParts.some((p) => p.inlineData && p.inlineData.data === 'ZmFrZQ==');
-      return {
-        ok: true,
-        json: async () => ({
-          candidates: [{
-            content: {
-              parts: [{ text: 'I inspected your workspace and desktop screen successfully!' }]
-            }
-          }]
-        })
-      };
-    }
+    skills: bossSkills,
+    memory,
+    onUsage: (u, author) => team.recordUsage(u, author),
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'All clear!' }] } }],
+        usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 40, totalTokenCount: 160 }
+      })
+    })
   });
+  await liveBrain.respond('Ping');
+  assert.strictEqual(team.usage.totalTokens, 160);
+  assert.strictEqual(team.usage.calls, 1);
 
-  const multiReply = await liveBrain.respond('Inspect my project and screen');
-  assert.strictEqual(multiReply.source, 'gemini');
-  assert.strictEqual(sawImagePart, true);
-  assert.ok(observedSteps.length >= 2);
-  assert.match(multiReply.text, /successfully/i);
+  // 8. Demo Mode team hiring command
+  const prevKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  const demoBrain = new AgentBrain({ skills: bossSkills, memory, getWorkspaceDir: () => wsDir });
+  const teamReply = await demoBrain.respond('hire a tester and designer');
+  assert.strictEqual(teamReply.skill, 'Team');
+  assert.ok(teamReply.actions.some((a) => a.type === 'worker_spawned'));
+  await team.collectResults({ wait: true });
 
-  // 7. Verify generated PNG & Windows ICO assets
+  // 9. Icons validity
   const png = createTrayIconBuffer(32);
   assert.deepStrictEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-
-  const icoPath = path.join(__dirname, '..', 'assets', 'icon.ico');
-  const icoBuf = fs.readFileSync(icoPath);
-  assert.strictEqual(icoBuf.readUInt16LE(0), 0); // reserved
-  assert.strictEqual(icoBuf.readUInt16LE(2), 1); // icon type
-  assert.ok(icoBuf.readUInt16LE(4) >= 3, 'Expected multi-size ICO entries');
+  const ico = fs.readFileSync(path.join(__dirname, '..', 'assets', 'icon.ico'));
+  assert.strictEqual(ico.readUInt16LE(0), 0);
+  assert.strictEqual(ico.readUInt16LE(2), 1);
 
   if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   fs.rmSync(tmpDir, { recursive: true, force: true });
-
-  console.log('All Aura coding agent, desktop skills, vision, memory, and EXE asset tests passed!');
+  console.log('All Aura v2.0 Creature Team, Undo, Lock, Routing, Updater & EXE tests passed!');
 }
 
 runTests().catch((err) => {

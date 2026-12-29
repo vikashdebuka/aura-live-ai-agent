@@ -31,6 +31,8 @@
     orbHitbox: document.getElementById('orb-hitbox'),
     orbCanvas: document.getElementById('orb-canvas'),
     micBtn: document.getElementById('mic-btn'),
+    hireBtn: document.getElementById('hire-btn'),
+    undoBtn: document.getElementById('undo-btn'),
     screenBtn: document.getElementById('screen-btn'),
     typeBtn: document.getElementById('type-btn'),
     muteBtn: document.getElementById('mute-btn'),
@@ -47,15 +49,20 @@
     apiKeyInput: document.getElementById('api-key-input'),
     keyStatusTag: document.getElementById('key-status-tag'),
     modelSelect: document.getElementById('model-select'),
+    workerModelSelect: document.getElementById('worker-model-select'),
     voiceSelect: document.getElementById('voice-select'),
     rateSlider: document.getElementById('rate-slider'),
     rateReadout: document.getElementById('rate-readout'),
+    wakeWordToggle: document.getElementById('wake-word-toggle'),
     autoGreetToggle: document.getElementById('auto-greet-toggle'),
     clickThroughToggle: document.getElementById('click-through-toggle'),
     memoryStats: document.getElementById('memory-stats'),
+    usageStats: document.getElementById('usage-stats'),
+    checkUpdateBtn: document.getElementById('check-update-btn'),
     clearNotesBtn: document.getElementById('clear-notes-btn'),
     clearMemoryBtn: document.getElementById('clear-memory-btn'),
     saveSettingsBtn: document.getElementById('save-settings-btn'),
+    teamPill: document.getElementById('team-pill'),
     stepLog: document.getElementById('step-log'),
     timerChip: document.getElementById('timer-chip'),
     timerKind: document.getElementById('timer-kind'),
@@ -69,7 +76,7 @@
   };
 
   const api = window.auraAPI;
-  const orb = new window.HolographicOrb(dom.orbCanvas);
+  const orb = new window.HolographicOrb(dom.orbCanvas, { role: 'boss' });
   orb.start();
 
   let appState = 'idle';
@@ -286,11 +293,28 @@
     dom.autoEditToggle.checked = Boolean(currentConfig.autoEditWorkspace);
     dom.apiKeyInput.value = currentConfig.apiKey || '';
     dom.modelSelect.value = currentConfig.model || 'gemini-2.5-flash';
+    dom.workerModelSelect.value = currentConfig.workerModel || 'gemini-2.0-flash';
     dom.voiceSelect.value = currentConfig.voiceName || '';
     dom.rateSlider.value = String(currentConfig.voiceRate || 1.0);
     dom.rateReadout.textContent = `${(Number(currentConfig.voiceRate) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x`;
+    dom.wakeWordToggle.checked = Boolean(currentConfig.wakeWordEnabled);
     dom.autoGreetToggle.checked = currentConfig.autoGreet !== false;
     dom.clickThroughToggle.checked = currentConfig.clickThrough !== false;
+
+    if (currentConfig.usage) {
+      dom.usageStats.textContent = `Tokens: ${currentConfig.usage.totalTokens || 0} (${currentConfig.usage.calls || 0} calls)`;
+    }
+
+    if (currentConfig.wakeWordEnabled) {
+      voice.startWakeWord(() => {
+        wakeFromNap();
+        orb.spawnPulse(0.9);
+        voice.startListening();
+      });
+    } else {
+      voice.stopWakeWord(false);
+    }
+
     updateMemoryStats();
     scheduleIdleNap();
   }
@@ -482,11 +506,34 @@
 
   // Control buttons
   dom.micBtn.addEventListener('click', toggleListening);
+  dom.hireBtn.addEventListener('click', () => handleUserPrompt('Hire a researcher and coder to help me'));
+  dom.undoBtn.addEventListener('click', async () => {
+    const res = await api.undoLastEdit();
+    setVisualState(res.ok ? 'speaking' : 'error');
+    const msg = res.ok ? `Undid my last change to ${res.restored}!` : (res.error || 'Nothing to undo.');
+    showBubble(msg, '', 'Undo');
+    await voice.speak(res.ok ? `Restored ${res.restored}.` : 'Nothing to undo.');
+    setVisualState('idle');
+  });
   dom.screenBtn.addEventListener('click', () => handleUserPrompt('Look at my screen and tell me what you see'));
   dom.typeBtn.addEventListener('click', () => {
     const opening = dom.promptForm.classList.contains('hidden');
     dom.promptForm.classList.toggle('hidden', !opening);
     if (opening) dom.promptInput.focus();
+  });
+
+  dom.checkUpdateBtn.addEventListener('click', async () => {
+    dom.checkUpdateBtn.textContent = 'Checking...';
+    const status = await api.checkForUpdates();
+    dom.checkUpdateBtn.textContent = 'Check Updates';
+    if (status && status.updateAvailable) {
+      showBubble(`Aura v${status.latestVersion} is available! Click the update link to download the new EXE.`, '', 'Updater');
+      if (status.releaseUrl) api.openUpdateUrl(status.releaseUrl);
+    } else if (status && status.ok) {
+      showBubble(`You are on the latest version (v${status.currentVersion})!`, '', 'Updater');
+    } else {
+      showBubble((status && status.error) || 'Could not reach GitHub Releases right now.', '', 'Updater');
+    }
   });
 
   dom.muteBtn.addEventListener('click', async () => {
@@ -509,8 +556,10 @@
     const saved = await api.saveConfig({
       personality: dom.personalitySelect.value,
       autoEditWorkspace: dom.autoEditToggle.checked,
+      wakeWordEnabled: dom.wakeWordToggle.checked,
       apiKey: dom.apiKeyInput.value.trim(),
       model: dom.modelSelect.value,
+      workerModel: dom.workerModelSelect.value,
       voiceName: dom.voiceSelect.value,
       voiceRate: Number(dom.rateSlider.value) || 1.0,
       autoGreet: dom.autoGreetToggle.checked,
@@ -520,8 +569,8 @@
     toggleSettings(false);
     showBubble(
       saved.hasApiKey
-        ? `Saved! Gemini Live + all coding & desktop skills active in ${saved.personality} mode.`
-        : `Saved in Demo Mode (${saved.personality} personality). Ready whenever you are!`
+        ? `Saved v${saved.version || '2.0'}! Gemini Live + Creature Team active in ${saved.personality} mode.`
+        : `Saved in Demo Mode (${saved.personality}). Say "hire a researcher and coder" to see my team!`
     );
   });
 
@@ -549,6 +598,36 @@
   if (api.onStep) {
     api.onStep((payload) => {
       if (payload && payload.step) appendStep(payload.step);
+    });
+  }
+  if (api.onTeamUpdated) {
+    api.onTeamUpdated((snap) => {
+      const count = snap && Array.isArray(snap.workers) ? snap.workers.length : 0;
+      dom.teamPill.textContent = `Team: ${count}`;
+      dom.teamPill.classList.toggle('hidden', count === 0);
+      if (snap && snap.usage) {
+        dom.usageStats.textContent = `Tokens: ${snap.usage.totalTokens || 0} (${snap.usage.calls || 0} calls)`;
+      }
+    });
+  }
+  if (api.onApprovalQueued) {
+    api.onApprovalQueued((item) => {
+      if (item && !pendingApproval) {
+        showApprovalCard(item);
+        showBubble(`${item.requestedBy || 'Helper'} needs your approval to continue.`, '', 'Boss Gate');
+      }
+    });
+  }
+  if (api.onUsageUpdated) {
+    api.onUsageUpdated((usage) => {
+      dom.usageStats.textContent = `Tokens: ${usage.totalTokens || 0} (${usage.calls || 0} calls)`;
+    });
+  }
+  if (api.onUpdateStatus) {
+    api.onUpdateStatus((status) => {
+      if (status && status.updateAvailable) {
+        showBubble(`Update ready! Aura v${status.latestVersion} is available on GitHub Releases.`, '', 'Updater');
+      }
     });
   }
 

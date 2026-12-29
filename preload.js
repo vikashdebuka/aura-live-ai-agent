@@ -6,7 +6,12 @@ contextBridge.exposeInMainWorld('auraAPI', {
   askAgent: (text) => ipcRenderer.invoke('agent:ask', text),
   resetAgent: () => ipcRenderer.invoke('agent:reset'),
   approveAction: (payload) => ipcRenderer.invoke('agent:approve-action', payload),
-  approveCommand: (command) => ipcRenderer.invoke('agent:approve-command', command),
+  undoLastEdit: () => ipcRenderer.invoke('agent:undo'),
+  getTeam: () => ipcRenderer.invoke('team:get'),
+  hireAgent: (opts) => ipcRenderer.invoke('team:hire', opts),
+  dismissAgent: (workerId) => ipcRenderer.invoke('team:dismiss', workerId),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  openUpdateUrl: (url) => ipcRenderer.invoke('updater:open', url),
   pickWorkspace: () => ipcRenderer.invoke('workspace:pick'),
   completePomodoro: () => ipcRenderer.invoke('agent:complete-pomodoro'),
   getMemory: () => ipcRenderer.invoke('memory:get'),
@@ -18,12 +23,32 @@ contextBridge.exposeInMainWorld('auraAPI', {
   hideWindow: () => ipcRenderer.send('window:hide'),
   quitApp: () => ipcRenderer.send('app:quit'),
   onStep: (handler) => {
-    const listener = (_event, payload) => handler(payload);
+    const listener = (_e, payload) => handler(payload);
     ipcRenderer.on('aura:step', listener);
     return () => ipcRenderer.removeListener('aura:step', listener);
   },
+  onTeamUpdated: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('aura:team-updated', listener);
+    return () => ipcRenderer.removeListener('aura:team-updated', listener);
+  },
+  onApprovalQueued: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('aura:approval-queued', listener);
+    return () => ipcRenderer.removeListener('aura:approval-queued', listener);
+  },
+  onUsageUpdated: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('aura:usage-updated', listener);
+    return () => ipcRenderer.removeListener('aura:usage-updated', listener);
+  },
+  onUpdateStatus: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('aura:update-status', listener);
+    return () => ipcRenderer.removeListener('aura:update-status', listener);
+  },
   onCommand: (handler) => {
-    const listener = (_event, payload) => handler(payload);
+    const listener = (_e, payload) => handler(payload);
     ipcRenderer.on('aura:command', listener);
     return () => ipcRenderer.removeListener('aura:command', listener);
   }
