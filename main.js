@@ -50,6 +50,9 @@ const DEFAULT_CONFIG = {
   workspaceDir: '',
   autoEditWorkspace: false,
   wakeWordEnabled: false,
+  followUpMode: false,
+  sttLang: 'en-IN',
+  defaultCity: '',
   autoLearnWeb: true,
   autoCheckUpdates: true,
   hideFromScreenShare: false,
@@ -78,6 +81,7 @@ let teamManager = null;
 let skills = null;
 let brain = null;
 let webLearnTimer = null;
+let alarmTimer = null;
 const helperWindows = new Map();
 
 function getConfigPath() { return path.join(app.getPath('userData'), 'config.json'); }
@@ -215,6 +219,25 @@ function scheduleWebLearning() {
   }, WEB_LEARN_INTERVAL_MS);
 }
 
+function scheduleAlarms() {
+  clearInterval(alarmTimer);
+  alarmTimer = setInterval(() => {
+    if (!memory) return;
+    const now = Date.now();
+    const due = memory.listAlarms().filter((a) => {
+      const ts = Date.parse(a.fireAt);
+      return Number.isFinite(ts) && ts <= now;
+    });
+    for (const alarm of due) {
+      memory.dismissAlarmById(alarm.id);
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        mainWindow.show();
+      }
+      sendToRenderer('aura:alarm-ringing', alarm);
+    }
+  }, 10000);
+}
+
 function createScopedSkills({ ownerId, ownerName, allowedTools }) {
   return createSkillExecutor({
     memory,
@@ -228,6 +251,7 @@ function createScopedSkills({ ownerId, ownerName, allowedTools }) {
     readClipboard: () => clipboard.readText(),
     writeClipboard: (text) => clipboard.writeText(String(text || '')),
     getWorkspaceDir: () => config.workspaceDir || '',
+    getDefaultCity: () => config.defaultCity || (memory && memory.data && memory.data.city) || '',
     getAutoEdit: () => Boolean(config.autoEditWorkspace),
     isDemoMode: () => !brain || !brain.getActiveApiKey(),
     captureScreen: capturePrimaryDisplay,
@@ -308,6 +332,7 @@ function initAgentServices() {
     onUsage: (u, author) => teamManager.recordUsage(u, author)
   });
   scheduleWebLearning();
+  scheduleAlarms();
 }
 
 function getTeamSnapshot() {
@@ -399,6 +424,9 @@ function getPublicConfig() {
     workspaceDir: config.workspaceDir || '',
     autoEditWorkspace: Boolean(config.autoEditWorkspace),
     wakeWordEnabled: Boolean(config.wakeWordEnabled),
+    followUpMode: Boolean(config.followUpMode),
+    sttLang: config.sttLang || 'en-IN',
+    defaultCity: config.defaultCity || '',
     autoLearnWeb: config.autoLearnWeb !== false,
     autoCheckUpdates: config.autoCheckUpdates !== false,
     hideFromScreenShare: Boolean(config.hideFromScreenShare),
@@ -410,6 +438,9 @@ function getPublicConfig() {
     clickThrough: config.clickThrough,
     pomodoroCount: memory ? memory.data.pomodoroCount : 0,
     memoryCount: memory ? memory.data.notes.length : 0,
+    todoCount: memory ? memory.getList('todo').items.length : 0,
+    shoppingCount: memory ? memory.getList('shopping').items.length : 0,
+    alarmsCount: memory ? memory.listAlarms().length : 0,
     checkpointsCount: checkpoints ? checkpoints.count : 0,
     auditCount: auditLog ? auditLog.count : 0,
     brainStats: livingBrain ? livingBrain.getStats() : null,
@@ -685,7 +716,13 @@ function setupIpc() {
   ipcMain.handle('updater:open', (_e, url) => shell.openExternal(url));
   ipcMain.handle('workspace:pick', () => pickWorkspaceFolder());
   ipcMain.handle('agent:complete-pomodoro', () => ({ ok: true, pomodoroCount: memory ? memory.incrementPomodoro() : 0 }));
-  ipcMain.handle('memory:get', () => memory ? memory.recall('') : { userName: '', notes: [], pomodoroCount: 0, totalNotes: 0 });
+  ipcMain.handle('memory:get', () => memory ? {
+    ...memory.recall(''),
+    todoCount: memory.getList('todo').items.length,
+    shoppingCount: memory.getList('shopping').items.length,
+    alarmsCount: memory.listAlarms().length
+  } : { userName: '', notes: [], pomodoroCount: 0, totalNotes: 0, todoCount: 0, shoppingCount: 0, alarmsCount: 0 });
+  ipcMain.handle('assistant:dismiss-alarm', (_e, id) => ({ ok: memory ? memory.dismissAlarmById(id) : false }));
   ipcMain.handle('memory:clear', () => { if (memory) memory.clear(); return getPublicConfig(); });
   ipcMain.handle('config:get', () => getPublicConfig());
   ipcMain.handle('config:save', (_e, partial) => saveConfig(partial || {}));
@@ -754,6 +791,7 @@ app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('before-quit', () => {
   isQuitting = true;
   clearInterval(webLearnTimer);
+  clearInterval(alarmTimer);
   for (const win of helperWindows.values()) { if (win && !win.isDestroyed()) win.close(); }
   helperWindows.clear();
 });

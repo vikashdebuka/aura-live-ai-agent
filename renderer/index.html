@@ -120,9 +120,38 @@
           <input id="screen-share-toggle" type="checkbox" />
         </label>
 
+        <label class="field">
+          <span class="field-label">Speech Recognition Language</span>
+          <select id="stt-lang-select">
+            <option value="en-IN">English (India)</option>
+            <option value="en-US">English (US)</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="hi-IN">Hindi (India)</option>
+            <option value="es-ES">Spanish</option>
+            <option value="fr-FR">French</option>
+            <option value="de-DE">German</option>
+            <option value="ja-JP">Japanese</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Default Weather City (optional)</span>
+          <input
+            id="default-city-input"
+            type="text"
+            placeholder="Auto-detect, or enter Mumbai, Delhi, London..."
+            autocomplete="off"
+          />
+        </label>
+
         <label class="toggle-row">
           <span>Wake word ("Hey Aura")</span>
           <input id="wake-word-toggle" type="checkbox" />
+        </label>
+
+        <label class="toggle-row">
+          <span>Follow-Up Mode (listen after reply)</span>
+          <input id="follow-up-toggle" type="checkbox" />
         </label>
 
         <label class="toggle-row">
@@ -224,6 +253,12 @@
         <span class="fb-hint">Teach my brain:</span>
         <button id="fb-up" class="fb-btn" type="button" title="Helpful — reinforce this approach">👍</button>
         <button id="fb-down" class="fb-btn" type="button" title="Improve — teach me a correction">👎</button>
+      </div>
+      <div id="assistant-chips" class="assistant-chips" aria-label="Quick assistant actions">
+        <button class="chip-btn" type="button" data-prompt="Good morning">☀ Briefing</button>
+        <button class="chip-btn" type="button" data-prompt="What's the weather?">🌦 Weather</button>
+        <button class="chip-btn" type="button" data-prompt="Latest news">📰 News</button>
+        <button class="chip-btn" type="button" data-prompt="What's on my to-do list?">✓ To-Do</button>
       </div>
       <p id="transcript-line" class="transcript-line hidden"></p>
     </div>

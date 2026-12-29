@@ -4,6 +4,15 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { evaluateCommand } = require('./ethics-guard');
+const {
+  getWeather,
+  getNewsHeadlines,
+  convertUnitsOrCurrency,
+  parseAlarmTime,
+  getSystemStatusSummary,
+  buildPlayMediaUrl
+} = require('./assistant-utils');
 
 const MAX_READ_BYTES = 128 * 1024;
 const MAX_SEARCH_RESULTS = 25;
@@ -40,12 +49,33 @@ const APP_TARGETS = {
     darwin: { cmd: 'open', args: [os.homedir()] },
     linux: { cmd: 'xdg-open', args: [os.homedir()] }
   },
+  clock: {
+    win32: { cmd: 'explorer.exe', args: ['ms-clock:'] },
+    darwin: { cmd: 'open', args: ['-a', 'Clock'] },
+    linux: { cmd: 'gnome-clocks', args: [] }
+  },
+  settings: {
+    win32: { cmd: 'explorer.exe', args: ['ms-settings:'] },
+    darwin: { cmd: 'open', args: ['-a', 'System Settings'] },
+    linux: { cmd: 'gnome-control-center', args: [] }
+  },
   browser: { url: 'https://www.google.com' },
   youtube: { url: 'https://www.youtube.com' },
+  'youtube music': { url: 'https://music.youtube.com' },
+  music: { url: 'https://music.youtube.com' },
   google: { url: 'https://www.google.com' },
   github: { url: 'https://github.com' },
   gmail: { url: 'https://mail.google.com' },
-  spotify: { url: 'https://open.spotify.com' }
+  spotify: { url: 'https://open.spotify.com' },
+  calendar: { url: 'https://calendar.google.com' },
+  maps: { url: 'https://maps.google.com' },
+  news: { url: 'https://news.google.com' },
+  weather: { url: 'https://www.accuweather.com' },
+  whatsapp: { url: 'https://web.whatsapp.com' },
+  discord: { url: 'https://discord.com/app' },
+  slack: { url: 'https://app.slack.com' },
+  zoom: { url: 'https://zoom.us/join' },
+  netflix: { url: 'https://www.netflix.com' }
 };
 
 const SKILL_DECLARATIONS = [
@@ -310,6 +340,121 @@ const SKILL_DECLARATIONS = [
       },
       required: ['mode']
     }
+  },
+  // --- Everyday AI Assistant (Alexa / Google Assistant style) ---
+  {
+    name: 'get_weather',
+    description: 'Get live weather conditions, temperature, humidity, wind, rain chance, and today high/low for any city (or auto-detect location if city omitted).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        city: { type: 'STRING', description: 'City name like Mumbai, London, or New York. Omit to use default/current city.' },
+        units: { type: 'STRING', description: 'One of: metric (Celsius) or imperial (Fahrenheit).' }
+      }
+    }
+  },
+  {
+    name: 'get_news',
+    description: 'Fetch top live news headlines by topic (top, india, world, tech, business, sports, science, entertainment, health) or custom search query.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        topic: { type: 'STRING', description: 'Category or search term (default "top").' },
+        limit: { type: 'NUMBER', description: 'Number of headlines (1 to 8, default 4).' }
+      }
+    }
+  },
+  {
+    name: 'manage_list',
+    description: 'Manage the user\'s persistent Shopping List or To-Do List (add, view, remove, clear).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        list: { type: 'STRING', description: 'One of: shopping, todo' },
+        action: { type: 'STRING', description: 'One of: add, view, remove, clear' },
+        item: { type: 'STRING', description: 'Item text for add/remove.' }
+      },
+      required: ['list', 'action']
+    }
+  },
+  {
+    name: 'convert_units_or_currency',
+    description: 'Convert measurements (km/mi, kg/lb, C/F, L/gal, GB/MB) offline or currencies (USD, INR, EUR, GBP, JPY, etc.) using live exchange rates.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        amount: { type: 'NUMBER', description: 'Numeric value to convert.' },
+        from: { type: 'STRING', description: 'Source unit or currency code (e.g. km, USD, C).' },
+        to: { type: 'STRING', description: 'Target unit or currency code (e.g. mi, INR, F).' }
+      },
+      required: ['amount', 'from', 'to']
+    }
+  },
+  {
+    name: 'manage_alarm',
+    description: 'Set, list, or cancel persistent desktop alarms that chime and speak aloud at the scheduled time.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'One of: set, list, cancel' },
+        time: { type: 'STRING', description: 'Time string like "7:30 AM" or "18:45" when setting an alarm.' },
+        label: { type: 'STRING', description: 'Optional alarm label or query to cancel.' }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'run_routine',
+    description: 'Run a smart assistant routine: morning (daily briefing with time, weather, news, to-dos, alarms), night (mute audio and summarize tomorrow), focus (start 25-min Pomodoro in Coach mode), or status (system CPU/RAM/uptime).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        routine: { type: 'STRING', description: 'One of: morning, night, focus, status' },
+        city: { type: 'STRING', description: 'Optional city override for morning weather.' }
+      },
+      required: ['routine']
+    }
+  },
+  {
+    name: 'play_media_query',
+    description: 'Search and play music, songs, podcasts, or videos on YouTube, Spotify, or YouTube Music.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: { type: 'STRING', description: 'Song, artist, playlist, or video query.' },
+        platform: { type: 'STRING', description: 'One of: youtube, spotify, youtube_music' }
+      },
+      required: ['query']
+    }
+  },
+  // --- Persistent Self-Learning Brain Tools ---
+  {
+    name: 'learn_from_web',
+    description: 'Learn and store fresh knowledge about a topic from the live web into Aura\'s persistent Living Brain.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        topic: { type: 'STRING', description: 'Topic to study and remember.' }
+      },
+      required: ['topic']
+    }
+  },
+  {
+    name: 'record_lesson',
+    description: 'Record a helpful user preference, correction, or reusable lesson into Aura\'s persistent Living Brain (ethics-checked).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        topic: { type: 'STRING', description: 'Short topic label.' },
+        lesson: { type: 'STRING', description: 'Lesson or improvement to remember.' }
+      },
+      required: ['lesson']
+    }
+  },
+  {
+    name: 'inspect_brain',
+    description: 'Inspect Aura\'s Living Brain statistics (lessons learned, web knowledge entries, playbooks, and ethics blocks).',
+    parameters: { type: 'OBJECT', properties: {} }
   }
 ];
 
@@ -521,6 +666,7 @@ function runProcessCapture(cmd, args = [], timeoutMs = 8000) {
 
 function createSkillExecutor(adapters = {}) {
   const memory = adapters.memory;
+  const livingBrain = adapters.livingBrain || null;
   const checkpoints = adapters.checkpoints || null;
   const teamManager = adapters.teamManager || null;
   const ownerId = adapters.ownerId || 'boss';
@@ -532,6 +678,7 @@ function createSkillExecutor(adapters = {}) {
   const captureScreen = adapters.captureScreen || (async () => null);
   const fetchImpl = adapters.fetchImpl || globalThis.fetch;
   const getWorkspaceDir = adapters.getWorkspaceDir || (() => process.cwd());
+  const getDefaultCity = adapters.getDefaultCity || (() => (memory && memory.data && memory.data.city) || '');
   const getAutoEdit = adapters.getAutoEdit || (() => false);
   const searchRoots = adapters.searchRoots || [
     path.join(os.homedir(), 'Desktop'),
@@ -975,6 +1122,238 @@ function createSkillExecutor(adapters = {}) {
         const mode = ['buddy', 'jarvis', 'coach'].includes(String(args.mode || '').toLowerCase()) ? String(args.mode).toLowerCase() : 'buddy';
         onPersonalityChange(mode);
         return { result: { ok: true, mode }, skill: 'Personality', step: `Switched to ${mode}`, action: { type: 'personality', mode } };
+      }
+
+      case 'get_weather': {
+        const city = String(args.city || getDefaultCity() || '').trim();
+        const res = await getWeather({ city, units: args.units || 'metric', fetchImpl });
+        return {
+          result: res,
+          skill: 'Weather',
+          step: res.ok ? `Weather for ${res.location}: ${res.temp}${res.unit}` : 'Weather lookup failed',
+          action: null
+        };
+      }
+
+      case 'get_news': {
+        const topic = String(args.topic || 'top').trim();
+        const res = await getNewsHeadlines({ topic, limit: args.limit || 4, fetchImpl });
+        return {
+          result: res,
+          skill: 'News',
+          step: res.ok ? `Fetched ${res.headlines.length} ${res.topic} headline(s)` : 'News lookup failed',
+          action: null
+        };
+      }
+
+      case 'manage_list': {
+        if (!memory) return { result: { ok: false, error: 'Memory store unavailable.' }, skill: 'Lists', action: null };
+        const listName = String(args.list || 'todo').toLowerCase();
+        const action = String(args.action || 'view').toLowerCase();
+        const item = String(args.item || '').trim();
+        if (action === 'add') {
+          if (!item) return { result: { ok: false, error: 'Tell me what item to add.' }, skill: 'Lists', action: null };
+          const added = memory.addListItem(listName, item);
+          const nice = added.list === 'shopping' ? 'shopping list' : 'to-do list';
+          return {
+            result: { ok: true, list: added.list, added: item, items: added.items.map((i) => i.text), summary: `Added "${item}" to your ${nice}.` },
+            skill: added.list === 'shopping' ? 'Shopping List' : 'To-Do List',
+            step: `Added "${item}" to ${nice}`,
+            action: null
+          };
+        }
+        if (action === 'remove') {
+          const res = memory.removeListItem(listName, item);
+          const nice = res.list === 'shopping' ? 'shopping list' : 'to-do list';
+          return {
+            result: {
+              ok: true,
+              list: res.list,
+              removed: res.removed,
+              items: res.items.map((i) => i.text),
+              summary: res.removed > 0 ? `Removed "${item}" from your ${nice}.` : `"${item}" was not on your ${nice}.`
+            },
+            skill: res.list === 'shopping' ? 'Shopping List' : 'To-Do List',
+            step: `Updated ${nice}`,
+            action: null
+          };
+        }
+        if (action === 'clear') {
+          const res = memory.clearList(listName);
+          const nice = res.list === 'shopping' ? 'shopping list' : 'to-do list';
+          return {
+            result: { ok: true, list: res.list, removed: res.removed, summary: `Cleared ${res.removed} item(s) from your ${nice}.` },
+            skill: res.list === 'shopping' ? 'Shopping List' : 'To-Do List',
+            step: `Cleared ${nice}`,
+            action: null
+          };
+        }
+        const viewed = memory.getList(listName);
+        const nice = viewed.list === 'shopping' ? 'shopping list' : 'to-do list';
+        const texts = viewed.items.map((i) => i.text);
+        return {
+          result: {
+            ok: true,
+            list: viewed.list,
+            items: texts,
+            summary: texts.length ? `On your ${nice}: ${texts.join(', ')}.` : `Your ${nice} is empty right now.`
+          },
+          skill: viewed.list === 'shopping' ? 'Shopping List' : 'To-Do List',
+          step: `Checked ${nice} (${texts.length})`,
+          action: null
+        };
+      }
+
+      case 'convert_units_or_currency': {
+        const res = await convertUnitsOrCurrency({
+          amount: args.amount,
+          from: args.from,
+          to: args.to,
+          fetchImpl
+        });
+        return {
+          result: res,
+          skill: res.kind === 'currency' ? 'Currency' : 'Converter',
+          step: res.ok ? res.summary : 'Conversion failed',
+          action: null
+        };
+      }
+
+      case 'manage_alarm': {
+        if (!memory) return { result: { ok: false, error: 'Alarm storage unavailable.' }, skill: 'Alarms', action: null };
+        const action = String(args.action || 'list').toLowerCase();
+        if (action === 'set') {
+          const parsed = parseAlarmTime(args.time || '');
+          if (!parsed) {
+            return { result: { ok: false, error: 'Give a valid alarm time like "7:30 AM" or "18:45".' }, skill: 'Alarms', action: null };
+          }
+          const label = args.label ? `${args.label} (${parsed.friendlyTime})` : parsed.label;
+          const alarm = memory.addAlarm(label, parsed.fireAt, parsed.hhmm);
+          return {
+            result: { ok: true, alarm, summary: `Alarm set for ${parsed.friendlyTime}${parsed.isTomorrow ? ' tomorrow' : ''}.` },
+            skill: 'Alarm',
+            step: `Set alarm: ${parsed.friendlyTime}`,
+            action: { type: 'alarm_updated', alarm }
+          };
+        }
+        if (action === 'cancel') {
+          const removed = memory.cancelAlarm(args.label || args.time || 'all');
+          return {
+            result: { ok: true, removed, summary: removed > 0 ? `Cancelled ${removed} alarm(s).` : 'No matching active alarm found.' },
+            skill: 'Alarm',
+            step: `Cancelled ${removed} alarm(s)`,
+            action: { type: 'alarm_updated' }
+          };
+        }
+        const active = memory.listAlarms();
+        return {
+          result: {
+            ok: true,
+            alarms: active,
+            summary: active.length ? `Active alarms: ${active.map((a) => a.label).join(', ')}.` : 'You have no active alarms set.'
+          },
+          skill: 'Alarm',
+          step: `Checked alarms (${active.length})`,
+          action: null
+        };
+      }
+
+      case 'run_routine': {
+        const routine = String(args.routine || 'morning').toLowerCase();
+        if (routine === 'status') {
+          const st = getSystemStatusSummary();
+          return { result: st, skill: 'System Status', step: 'Checked system status', action: null };
+        }
+        if (routine === 'focus') {
+          onPersonalityChange('coach');
+          return {
+            result: { ok: true, routine: 'focus', summary: 'Focus routine started! Switched to Coach mode with a 25-minute Pomodoro timer.' },
+            skill: 'Focus Routine',
+            step: 'Started Focus routine',
+            action: { type: 'timer', durationMs: 25 * 60 * 1000, label: '25-minute Pomodoro', kind: 'pomodoro' }
+          };
+        }
+        if (routine === 'night') {
+          if (process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux') {
+            await execute('control_media_volume', { action: 'mute' }).catch(() => {});
+          }
+          const pendingTodos = memory ? memory.getList('todo').items.length : 0;
+          const alarms = memory ? memory.listAlarms() : [];
+          const alarmNote = alarms.length ? `Next alarm: ${alarms[0].label}.` : 'No alarms set for tomorrow.';
+          return {
+            result: {
+              ok: true,
+              routine: 'night',
+              summary: `Good night! Audio muted. ${alarmNote}${pendingTodos ? ` You have ${pendingTodos} item(s) waiting on your to-do list.` : ''}`
+            },
+            skill: 'Night Routine',
+            step: 'Ran Good Night routine',
+            action: { type: 'media', action: 'mute' }
+          };
+        }
+        // Morning briefing routine
+        const hour = new Date().getHours();
+        const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+        const userName = memory && memory.data.userName ? `, ${memory.data.userName}` : '';
+        const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        const dateStr = new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+        const city = String(args.city || getDefaultCity() || '').trim();
+        const wx = await getWeather({ city, fetchImpl });
+        const news = await getNewsHeadlines({ topic: 'top', limit: 2, fetchImpl });
+        const todos = memory ? memory.getList('todo').items : [];
+        const alarms = memory ? memory.listAlarms() : [];
+        const parts = [`${greet}${userName}! It is ${timeStr} on ${dateStr}.`];
+        if (wx.ok) parts.push(`${wx.location}: ${wx.temp}${wx.unit}, ${wx.condition}.`);
+        if (todos.length) parts.push(`You have ${todos.length} to-do item(s), starting with "${todos[0].text}".`);
+        if (alarms.length) parts.push(`${alarms.length} alarm(s) active.`);
+        if (news.ok && news.headlines.length) parts.push(`Top headline: ${news.headlines[0].title}.`);
+        return {
+          result: { ok: true, routine: 'morning', weather: wx.ok ? wx : null, headlines: news.ok ? news.headlines : [], summary: parts.join(' ') },
+          skill: 'Daily Briefing',
+          step: 'Ran Morning Briefing routine',
+          action: null
+        };
+      }
+
+      case 'play_media_query': {
+        const query = String(args.query || '').trim();
+        const platform = String(args.platform || 'youtube').toLowerCase();
+        const url = buildPlayMediaUrl(query, platform);
+        await openExternal(url);
+        const label = platform.includes('spotify') ? 'Spotify' : platform.includes('music') ? 'YouTube Music' : 'YouTube';
+        return {
+          result: { ok: true, url, platform: label, query, summary: `Playing "${query}" on ${label}.` },
+          skill: 'Media Play',
+          step: `Opened "${query}" on ${label}`,
+          action: { type: 'opened', target: url }
+        };
+      }
+
+      case 'learn_from_web': {
+        if (!livingBrain) return { result: { ok: false, error: 'Living Brain unavailable.' }, skill: 'Web Learning', action: null };
+        const res = await livingBrain.learnFromWeb({ topic: args.topic || '', fetchImpl });
+        return {
+          result: res,
+          skill: 'Web Learning',
+          step: res.ok ? `Learned about "${args.topic}"` : (res.error || 'Web learning skipped'),
+          action: null
+        };
+      }
+
+      case 'record_lesson': {
+        if (!livingBrain) return { result: { ok: false, error: 'Living Brain unavailable.' }, skill: 'Brain', action: null };
+        const res = livingBrain.addLesson({ topic: args.topic || 'general', lesson: args.lesson || '' });
+        return {
+          result: res,
+          skill: res.blocked ? 'Core Ethics' : 'Brain',
+          step: res.ok ? 'Recorded new lesson' : (res.reason || 'Lesson skipped'),
+          action: null
+        };
+      }
+
+      case 'inspect_brain': {
+        if (!livingBrain) return { result: { ok: false, error: 'Living Brain unavailable.' }, skill: 'Brain', action: null };
+        return { result: { ok: true, stats: livingBrain.getStats() }, skill: 'Brain', step: 'Inspected Living Brain', action: null };
       }
 
       default:

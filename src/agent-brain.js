@@ -144,13 +144,14 @@ class AgentBrain {
 
     const parts = [
       ethics,
-      'You are Aura, the BOSS of an autonomous AI creature team floating directly on the user\'s desktop with no app background.',
+      'You are Aura, an everyday voice AI Assistant (like Alexa/Google Assistant) AND the BOSS of an autonomous AI creature team floating directly on the user\'s desktop with no app background.',
       PERSONALITY_PROMPTS[this.personality] || PERSONALITY_PROMPTS.buddy,
+      'Everyday AI Assistant tools: get_weather, get_news, manage_list (shopping & to-do lists), convert_units_or_currency, manage_alarm (persistent alarms), run_routine (morning briefing, night, focus, system status), play_media_query (YouTube/Spotify/YouTube Music), open_app_or_url, control_media_volume, set_timer_or_reminder, remember_fact, recall_memory, forget_fact, and web_search.',
       'You have your own persistent Self-Learning Brain (learn_from_web, record_lesson, inspect_brain) that improves from real-world experience and web knowledge without needing code updates.',
       'For multi-part or parallel tasks, you can hire specialized mini-creatures beside you using hire_agent (roles: coder, researcher, tester, vision, scribe), then collect_team_results to synthesize one final crisp answer for the user, and dismiss_agent when finished.',
-      'You also have full direct tools: list_directory, search_code, read_file, write_file, edit_file, undo_last_edit, run_terminal_command, web_fetch_url, open_app_or_url, control_media_volume, look_at_screen, search_local_files, web_search, set_timer_or_reminder, read_clipboard, write_clipboard, remember_fact, recall_memory, forget_fact, and switch_personality.',
+      'You also have full autonomous coding tools: list_directory, search_code, read_file, write_file, edit_file, undo_last_edit, run_terminal_command, web_fetch_url, look_at_screen, search_local_files, read_clipboard, write_clipboard, and switch_personality.',
       ws ? `Active workspace directory: ${ws}` : 'No workspace folder is currently selected; ask the user to pick one in Settings before editing project files.',
-      'Be methodical: inspect files before editing, verify after changes, and keep spoken answers crisp and free of markdown clutter unless code is requested.'
+      'Be crisp and natural when speaking aloud — avoid markdown clutter unless code is requested.'
     ];
     if (this.memory) {
       const memSummary = this.memory.buildSummaryPrompt();
@@ -485,6 +486,101 @@ class AgentBrain {
       if (res.step) steps.push(res.step);
       text = res.result.ok ? `Undid my last change to ${res.result.restored}!` : res.result.error;
     }
+    // 0c. Everyday AI Assistant (Alexa / Google Assistant style) — works out of the box!
+    else if (/\b(?:morning briefing|daily briefing|start my day)\b|^good morning\b/i.test(prompt.trim()) && this.skills) {
+      const res = await this.skills.execute('run_routine', { routine: 'morning' });
+      skill = res.skill || 'Daily Briefing';
+      if (res.step) steps.push(res.step);
+      text = res.result.summary || 'Good morning! Ready when you are.';
+    } else if (/^good night\b|\bnight routine\b|\bbedtime routine\b/i.test(prompt.trim()) && this.skills) {
+      const res = await this.skills.execute('run_routine', { routine: 'night' });
+      skill = res.skill || 'Night Routine';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.summary || 'Good night!';
+    } else if (/\bfocus routine\b|\bstart focus mode\b|\bdeep work mode\b/i.test(lower) && this.skills) {
+      const res = await this.skills.execute('run_routine', { routine: 'focus' });
+      skill = res.skill || 'Focus Routine';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.summary || 'Focus routine started!';
+    } else if (/\bsystem status\b|\bpc status\b|\bmemory usage\b|\bram usage\b/i.test(lower) && this.skills) {
+      const res = await this.skills.execute('run_routine', { routine: 'status' });
+      skill = res.skill || 'System Status';
+      if (res.step) steps.push(res.step);
+      text = res.result.summary || 'System is running smoothly.';
+    } else if (/\bweather\b|\btemperature\b|\bforecast\b/i.test(lower) && this.skills) {
+      const cityMatch = prompt.match(/\b(?:in|for|at)\s+([A-Za-z][A-Za-z\s.'-]{1,40}?)(?:[?.!]|$|\s+today|\s+now)/i);
+      const city = cityMatch ? cityMatch[1].trim() : '';
+      const res = await this.skills.execute('get_weather', { city });
+      skill = res.skill || 'Weather';
+      if (res.step) steps.push(res.step);
+      text = res.result.ok ? res.result.summary : res.result.error;
+    } else if (/\b(?:news|headlines)\b/i.test(lower) && this.skills) {
+      const topicMatch = lower.match(/\b(tech|technology|world|india|business|sports|science|entertainment|health)\s+(?:news|headlines)\b/);
+      const topic = topicMatch ? topicMatch[1] : 'top';
+      const res = await this.skills.execute('get_news', { topic, limit: 4 });
+      skill = res.skill || 'News';
+      if (res.step) steps.push(res.step);
+      text = res.result.ok ? res.result.summary : res.result.error;
+    } else if (/\badd\s+(.+?)\s+to\s+(?:my\s+)?(shopping|grocery|groceries|to-?do|task)s?\s*(?:list)?\b/i.test(prompt) && this.skills) {
+      const m = prompt.match(/\badd\s+(.+?)\s+to\s+(?:my\s+)?(shopping|grocery|groceries|to-?do|task)s?\s*(?:list)?\b/i);
+      const res = await this.skills.execute('manage_list', { list: m[2], action: 'add', item: m[1].trim() });
+      skill = res.skill || 'Lists';
+      if (res.step) steps.push(res.step);
+      text = res.result.summary || res.result.error;
+    } else if (/\b(?:remove|delete|check off|cross off)\s+(.+?)\s+from\s+(?:my\s+)?(shopping|grocery|groceries|to-?do|task)s?\s*(?:list)?\b/i.test(prompt) && this.skills) {
+      const m = prompt.match(/\b(?:remove|delete|check off|cross off)\s+(.+?)\s+from\s+(?:my\s+)?(shopping|grocery|groceries|to-?do|task)s?\s*(?:list)?\b/i);
+      const res = await this.skills.execute('manage_list', { list: m[2], action: 'remove', item: m[1].trim() });
+      skill = res.skill || 'Lists';
+      if (res.step) steps.push(res.step);
+      text = res.result.summary || res.result.error;
+    } else if (/\bclear\s+(?:my\s+)?(shopping|grocery|groceries|to-?do|task)s?\s*(?:list)?\b/i.test(lower) && this.skills) {
+      const m = lower.match(/\bclear\s+(?:my\s+)?(shopping|grocery|groceries|to-?do|task)s?\s*(?:list)?\b/i);
+      const res = await this.skills.execute('manage_list', { list: m[1], action: 'clear' });
+      skill = res.skill || 'Lists';
+      if (res.step) steps.push(res.step);
+      text = res.result.summary || res.result.error;
+    } else if (/\b(shopping|grocery|groceries|to-?do|task)s?\s+list\b/i.test(lower) && this.skills) {
+      const m = lower.match(/\b(shopping|grocery|groceries|to-?do|task)s?\s+list\b/i);
+      const res = await this.skills.execute('manage_list', { list: m[1], action: 'view' });
+      skill = res.skill || 'Lists';
+      if (res.step) steps.push(res.step);
+      text = res.result.summary || res.result.error;
+    } else if (/\b(?:set|create|wake me up)\b.*\balarm\b|\bwake me up at\b/i.test(lower) && this.skills) {
+      const timeMatch = prompt.match(/\b(?:at|for)\s+(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)/i);
+      const res = await this.skills.execute('manage_alarm', { action: 'set', time: timeMatch ? timeMatch[1] : prompt });
+      skill = res.skill || 'Alarm';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.ok ? res.result.summary : res.result.error;
+    } else if (/\b(?:cancel|delete|remove|turn off)\s+(?:my\s+|the\s+|all\s+)?alarms?\b/i.test(lower) && this.skills) {
+      const res = await this.skills.execute('manage_alarm', { action: 'cancel', label: 'all' });
+      skill = res.skill || 'Alarm';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.summary;
+    } else if (/\b(?:my alarms|show alarms|list alarms|check alarms)\b/i.test(lower) && this.skills) {
+      const res = await this.skills.execute('manage_alarm', { action: 'list' });
+      skill = res.skill || 'Alarm';
+      text = res.result.summary;
+    } else if (/\b(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([°a-z₹$€£¥]+)\s+(?:to|in|into)\s+([°a-z₹$€£¥]+)\b/i.test(prompt) && this.skills && /\bconvert\b|\b(usd|inr|eur|gbp|jpy|km|mi|miles|kg|lb|lbs|cm|ft|in|°?c|°?f|celsius|fahrenheit|gb|mb|tb|l|gal)\b/i.test(lower)) {
+      const m = prompt.match(/\b(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([°a-z₹$€£¥]+)\s+(?:to|in|into)\s+([°a-z₹$€£¥]+)\b/i);
+      const res = await this.skills.execute('convert_units_or_currency', { amount: Number(m[1]), from: m[2], to: m[3] });
+      skill = res.skill || 'Converter';
+      if (res.step) steps.push(res.step);
+      text = res.result.ok ? res.result.summary : res.result.error;
+    } else if (/^play\s+(.+)/i.test(prompt) && !/\bplay pause\b|\bplay music\b/i.test(lower) && this.skills) {
+      const rawPlay = prompt.match(/^play\s+(.+)/i)[1].replace(/[.!?]+$/, '').trim();
+      const platMatch = rawPlay.match(/(.+?)\s+on\s+(spotify|youtube music|youtube)$/i);
+      const query = platMatch ? platMatch[1].trim() : rawPlay;
+      const platform = platMatch ? platMatch[2].toLowerCase().replace(/\s+/g, '_') : 'youtube';
+      const res = await this.skills.execute('play_media_query', { query, platform });
+      skill = res.skill || 'Media Play';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.ok ? res.result.summary : res.result.error;
+    }
     // 1. Coding Agent Demo Commands (work inside active workspace even without API key!)
     else if (/^(?:list|show)\s+(?:workspace|project|directory|folder|files?)$/i.test(prompt.trim()) && this.skills) {
       skill = 'Workspace';
@@ -659,7 +755,7 @@ class AgentBrain {
       this.jokeIndex += 1;
     } else if (/\bwhat can you do\b|\bhelp\b|\bskills\b/.test(lower)) {
       skill = 'Skills';
-      text = 'I inspect directories, search code, read/write/patch files, run approved terminal commands, fetch docs, see your screen, open apps, control volume, read your clipboard, remember notes, search the web, and run timers or Pomodoros!';
+      text = 'I am your everyday AI assistant (weather, news, shopping & to-do lists, alarms, morning/night routines, unit & currency conversions, music on YouTube/Spotify, timers, notes, apps & volume) AND your autonomous coding Boss with a team of helper creatures!';
     } else if (/\b(thank you|thanks)\b/.test(lower)) {
       text = this.personality === 'jarvis' ? 'At your service.' : 'Anytime! Floating right here whenever you need me.';
     } else {

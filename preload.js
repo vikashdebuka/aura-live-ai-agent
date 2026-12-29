@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('auraAPI', {
   pickWorkspace: () => ipcRenderer.invoke('workspace:pick'),
   completePomodoro: () => ipcRenderer.invoke('agent:complete-pomodoro'),
   getMemory: () => ipcRenderer.invoke('memory:get'),
+  dismissAlarm: (id) => ipcRenderer.invoke('assistant:dismiss-alarm', id),
   clearMemory: () => ipcRenderer.invoke('memory:clear'),
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (partial) => ipcRenderer.invoke('config:save', partial),
@@ -35,6 +36,11 @@ contextBridge.exposeInMainWorld('auraAPI', {
   moveWindowBy: (dx, dy) => ipcRenderer.send('window:move-by', { dx, dy }),
   hideWindow: () => ipcRenderer.send('window:hide'),
   quitApp: () => ipcRenderer.send('app:quit'),
+  onAlarmRinging: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('aura:alarm-ringing', listener);
+    return () => ipcRenderer.removeListener('aura:alarm-ringing', listener);
+  },
   onAppearanceUpdated: (handler) => {
     const listener = (_e, payload) => handler(payload);
     ipcRenderer.on('aura:appearance-updated', listener);

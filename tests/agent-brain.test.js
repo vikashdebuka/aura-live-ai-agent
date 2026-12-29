@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 
 const { AgentBrain, DEFAULT_MODEL, DEFAULT_WORKER_MODEL, MAX_TOOL_ROUNDS, normalizeModelId, parseTimerRequest, trySafeArithmetic } = require('../src/agent-brain');
+const { getWeather, getNewsHeadlines, convertUnitsOffline, convertUnitsOrCurrency, parseAlarmTime, getSystemStatusSummary, buildPlayMediaUrl } = require('../src/assistant-utils');
 const { AuditLog } = require('../src/audit-log');
 const { CharacterRefsStore } = require('../src/character-refs');
 const { CheckpointStore } = require('../src/checkpoints');
@@ -313,9 +314,89 @@ async function runTests() {
   assert.strictEqual(ico.readUInt16LE(0), 0);
   assert.strictEqual(ico.readUInt16LE(2), 1);
 
+  // 14. v4.1 Everyday AI Assistant (Alexa-style) + Ethics import fix in skills.js
+  const cmdSafe = await bossSkills.execute('run_terminal_command', { command: 'npm test', reason: 'Run tests' });
+  assert.strictEqual(cmdSafe.result.status, 'awaiting_user_approval');
+  const cmdBlocked = await bossSkills.execute('run_terminal_command', { command: 'rm -rf /', reason: 'Bad' });
+  assert.strictEqual(cmdBlocked.result.blocked, true);
+
+  // Offline unit conversions
+  assert.strictEqual(convertUnitsOffline(10, 'km', 'mi').result, 6.214);
+  assert.strictEqual(convertUnitsOffline(0, 'c', 'f').result, 32);
+  assert.strictEqual(convertUnitsOffline(2, 'gb', 'mb').result, 2048);
+
+  // Mocked currency conversion (USD -> INR)
+  const fx = await convertUnitsOrCurrency({
+    amount: 10,
+    from: 'USD',
+    to: 'INR',
+    fetchImpl: async () => ({ ok: true, json: async () => ({ rates: { INR: 84.5 } }) })
+  });
+  assert.strictEqual(fx.ok, true);
+  assert.strictEqual(fx.result, 845);
+
+  // Mocked Weather lookup
+  const wx = await getWeather({
+    city: 'Mumbai',
+    fetchImpl: async (url) => {
+      if (url.includes('geocoding-api')) {
+        return { ok: true, json: async () => ({ results: [{ name: 'Mumbai', admin1: 'Maharashtra', country_code: 'IN', latitude: 19.07, longitude: 72.87 }] }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          current: { temperature_2m: 29.4, apparent_temperature: 32.1, relative_humidity_2m: 72, weather_code: 2, wind_speed_10m: 14 },
+          daily: { temperature_2m_max: [31], temperature_2m_min: [24], precipitation_probability_max: [30] }
+        })
+      };
+    }
+  });
+  assert.strictEqual(wx.ok, true);
+  assert.match(wx.summary, /Mumbai.*29°C.*partly cloudy/i);
+
+  // Mocked News RSS headlines
+  const news = await getNewsHeadlines({
+    topic: 'tech',
+    limit: 2,
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () => '<rss><channel><item><title>AI Breakthrough - TechDaily</title><link>https://example.com/1</link></item><item><title>New Chips Launch - Wired</title><link>https://example.com/2</link></item></channel></rss>'
+    })
+  });
+  assert.strictEqual(news.ok, true);
+  assert.strictEqual(news.headlines.length, 2);
+  assert.strictEqual(news.headlines[0].title, 'AI Breakthrough');
+
+  // Shopping & To-Do Lists via Demo Mode & Skills
+  const addShop = await demoBrain.respond('add milk to my shopping list');
+  assert.strictEqual(addShop.skill, 'Shopping List');
+  const viewShop = await demoBrain.respond("what's on my shopping list?");
+  assert.match(viewShop.text, /milk/i);
+  await demoBrain.respond('remove milk from my shopping list');
+  assert.strictEqual(memory.getList('shopping').items.length, 0);
+
+  // Persistent Alarms
+  const parsedAlm = parseAlarmTime('7:30 AM', new Date('2026-12-29T06:00:00Z'));
+  assert.ok(parsedAlm && parsedAlm.hhmm === '07:30');
+  const setAlm = await demoBrain.respond('set an alarm for 9:15 PM');
+  assert.strictEqual(setAlm.skill, 'Alarm');
+  assert.strictEqual(memory.listAlarms().length, 1);
+  await demoBrain.respond('cancel all alarms');
+  assert.strictEqual(memory.listAlarms().length, 0);
+
+  // Routines, System Status & Play Media URL
+  assert.strictEqual(getSystemStatusSummary().ok, true);
+  const focusRes = await bossSkills.execute('run_routine', { routine: 'focus' });
+  assert.strictEqual(focusRes.action.kind, 'pomodoro');
+  assert.match(buildPlayMediaUrl('lofi beats', 'spotify'), /open\.spotify\.com\/search\/lofi%20beats/);
+
+  // Restored Living Brain skill declarations
+  const brainStatsRes = await bossSkills.execute('inspect_brain', {});
+  assert.strictEqual(brainStatsRes.skill, 'Brain');
+
   if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('All Aura v4.0 Research-Upgrade, Gemini 3.8/4, Security, Retry, Abort, Audit, Reference, Brain, Ethics & Team tests passed!');
+  console.log('All Aura v4.1 Everyday AI Assistant, Gemini 3.8/4, Security, Retry, Abort, Audit, Reference, Brain, Ethics & Team tests passed!');
 }
 
 runTests().catch((err) => {

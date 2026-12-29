@@ -26,6 +26,7 @@
       this.muted = false;
       this.rate = 1.0;
       this.voiceName = '';
+      this.lang = 'en-IN';
 
       this.mediaStream = null;
       this.audioContext = null;
@@ -50,12 +51,13 @@
       return this.voices;
     }
 
-    configure({ muted, rate, voiceName }) {
+    configure({ muted, rate, voiceName, lang }) {
       if (typeof muted === 'boolean') this.muted = muted;
       if (typeof rate === 'number' && Number.isFinite(rate)) {
         this.rate = Math.max(0.7, Math.min(1.5, rate));
       }
       if (typeof voiceName === 'string') this.voiceName = voiceName;
+      if (typeof lang === 'string' && lang.trim()) this.lang = lang.trim();
       if (this.muted) {
         this.stopSpeaking();
       }
@@ -187,7 +189,7 @@
 
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       const recognition = new SpeechRec();
-      recognition.lang = 'en-US';
+      recognition.lang = this.lang || 'en-IN';
       recognition.interimResults = true;
       recognition.continuous = false;
       recognition.maxAlternatives = 1;
@@ -284,6 +286,29 @@
       }
     }
 
+    playAlarmChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        [0, 0.28, 0.56].forEach((delay, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(idx === 2 ? 1046.5 : 880, ctx.currentTime + delay);
+          gain.gain.setValueAtTime(0.11, ctx.currentTime + delay);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.24);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + delay);
+          osc.stop(ctx.currentTime + delay + 0.25);
+        });
+        setTimeout(() => ctx.close().catch(() => {}), 1100);
+      } catch {
+        // alarm chime optional
+      }
+    }
+
     startWakeWord(onWake) {
       this.wakeWordEnabled = true;
       this.onWake = onWake || (() => {});
@@ -291,7 +316,7 @@
 
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       const rec = new SpeechRec();
-      rec.lang = 'en-US';
+      rec.lang = this.lang || 'en-IN';
       rec.interimResults = true;
       rec.continuous = true;
 

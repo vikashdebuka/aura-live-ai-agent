@@ -1,6 +1,17 @@
-# Aura v4.0 — Research-Upgraded Boss AI Creature Team
+# Aura v4.1 — Everyday AI Assistant + Autonomous Boss Creature Team
 
-Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, hires helper creatures to work in parallel, lets you **customize each character with your own reference image**, **continuously learns from real-world experience and the web**, and protects every action with an **immutable Core Ethics Shield**.
+Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion & **everyday voice AI assistant (like Alexa / Google Assistant)**. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, answers weather/news/conversions/lists/alarms/routines, plays music, hires helper creatures to work in parallel, lets you **customize each character with your own reference image**, **continuously learns from real-world experience and the web**, and protects every action with an **immutable Core Ethics Shield**.
+
+## What's New in v4.1 (Everyday AI Assistant Edition)
+- **Live Weather & Forecast (`get_weather`)** — free Open-Meteo integration (auto-detects location or uses your optional **Default Weather City** in Settings).
+- **Live News Headlines (`get_news`)** — top, India, world, tech, business, sports, science & custom topic headlines via RSS.
+- **Shopping & To-Do Lists (`manage_list`)** — persistent voice lists (*"Add milk to my shopping list"*, *"What's on my to-do list?"*, *"Remove milk from shopping list"*, *"Clear shopping list"*).
+- **Daily Alarms (`manage_alarm`)** — persistent alarms with chime + spoken alert (*"Set an alarm for 7:30 AM"*, *"Show alarms"*, *"Cancel all alarms"*).
+- **Smart Routines (`run_routine`)** — **"Good morning"** (greeting + time + date + live weather + to-dos + alarms + top headline), **"Good night"** (mutes audio + summarizes tomorrow), **"Focus routine"** (25-min Pomodoro in Coach mode), and **"System status"** (RAM/CPU/uptime).
+- **Unit & Currency Converter (`convert_units_or_currency`)** — instant offline measurements (`km/mi`, `kg/lb`, `°C/°F`, `GB/MB`, `L/gal`) + live FX conversion (`USD/INR/EUR/GBP/JPY...`).
+- **Play Media Search (`play_media_query`)** — *"Play lo-fi beats on YouTube"* or *"Play jazz on Spotify"*, plus expanded everyday apps (`WhatsApp`, `Calendar`, `Maps`, `Discord`, `Slack`, `Zoom`, `Netflix`, `Clock`, `Settings`).
+- **Alexa-Style Voice UX** — **Follow-Up Mode** toggle (briefly listens after replies), **Speech Recognition Language** selector (default `en-IN`, plus `en-US`, `en-GB`, `hi-IN`, `es-ES`, `fr-FR`, `de-DE`, `ja-JP`), and **one-tap quick chips** (`☀ Briefing`, `🌦 Weather`, `📰 News`, `✓ To-Do`).
+- **Bug fixes:** Fixed missing `evaluateCommand` import & `livingBrain` wiring in `src/skills.js` for `run_terminal_command`, and restored `learn_from_web`, `record_lesson`, and `inspect_brain` tool declarations.
 
 ## What's New in v4.0 (Live Web Research Upgrades)
 Based on current **December 2026** Google AI Studio, Electron Security, and Agent UX best practices:

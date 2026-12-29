@@ -60,10 +60,14 @@
     voiceSelect: document.getElementById('voice-select'),
     rateSlider: document.getElementById('rate-slider'),
     rateReadout: document.getElementById('rate-readout'),
+    sttLangSelect: document.getElementById('stt-lang-select'),
+    defaultCityInput: document.getElementById('default-city-input'),
     wakeWordToggle: document.getElementById('wake-word-toggle'),
+    followUpToggle: document.getElementById('follow-up-toggle'),
     autoGreetToggle: document.getElementById('auto-greet-toggle'),
     clickThroughToggle: document.getElementById('click-through-toggle'),
     memoryStats: document.getElementById('memory-stats'),
+    assistantChips: document.getElementById('assistant-chips'),
     autoLearnToggle: document.getElementById('auto-learn-toggle'),
     brainTopicsInput: document.getElementById('brain-topics-input'),
     learnNowBtn: document.getElementById('learn-now-btn'),
@@ -243,7 +247,9 @@
   function updateMemoryStats() {
     const notes = Number(currentConfig.memoryCount) || 0;
     const poms = Number(currentConfig.pomodoroCount) || 0;
-    dom.memoryStats.textContent = `Memory: ${notes} note${notes === 1 ? '' : 's'} • ${poms} Pomodoro${poms === 1 ? '' : 's'}`;
+    const todos = Number(currentConfig.todoCount) || 0;
+    const alarms = Number(currentConfig.alarmsCount) || 0;
+    dom.memoryStats.textContent = `Memory: ${notes} notes • ${todos} to-do • ${alarms} alarm${alarms === 1 ? '' : 's'} • ${poms} Pom`;
   }
 
   function populateVoices(voices) {
@@ -291,7 +297,8 @@
     voice.configure({
       muted: Boolean(currentConfig.voiceMuted),
       rate: Number(currentConfig.voiceRate) || 1.0,
-      voiceName: currentConfig.voiceName || ''
+      voiceName: currentConfig.voiceName || '',
+      lang: currentConfig.sttLang || 'en-IN'
     });
 
     dom.muteBtn.classList.toggle('muted', Boolean(currentConfig.voiceMuted));
@@ -321,8 +328,11 @@
     dom.voiceSelect.value = currentConfig.voiceName || '';
     dom.rateSlider.value = String(currentConfig.voiceRate || 1.0);
     dom.rateReadout.textContent = `${(Number(currentConfig.voiceRate) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x`;
+    dom.sttLangSelect.value = currentConfig.sttLang || 'en-IN';
+    dom.defaultCityInput.value = currentConfig.defaultCity || '';
     dom.screenShareToggle.checked = Boolean(currentConfig.hideFromScreenShare);
     dom.wakeWordToggle.checked = Boolean(currentConfig.wakeWordEnabled);
+    dom.followUpToggle.checked = Boolean(currentConfig.followUpMode);
     dom.autoLearnToggle.checked = currentConfig.autoLearnWeb !== false;
     dom.autoUpdateToggle.checked = currentConfig.autoCheckUpdates !== false;
     dom.autoGreetToggle.checked = currentConfig.autoGreet !== false;
@@ -359,6 +369,9 @@
       const mem = await api.getMemory();
       currentConfig.memoryCount = mem.totalNotes || 0;
       currentConfig.pomodoroCount = mem.pomodoroCount || 0;
+      currentConfig.todoCount = mem.todoCount || 0;
+      currentConfig.shoppingCount = mem.shoppingCount || 0;
+      currentConfig.alarmsCount = mem.alarmsCount || 0;
       updateMemoryStats();
     } catch {
       // ignore
@@ -422,7 +435,13 @@
       refreshMemoryStats();
       if (api.getBrainStats) api.getBrainStats().then(renderBrainStats).catch(() => {});
       await voice.speak(responseText);
-      if (!voice.isListening && !isBusy) {
+      if (currentConfig.followUpMode && !currentConfig.voiceMuted && voice.sttSupported && !isBusy && reply && reply.source !== 'stopped' && reply.source !== 'error') {
+        setTimeout(() => {
+          if (!isBusy && !voice.isSpeaking && !voice.isListening) {
+            voice.startListening();
+          }
+        }, 280);
+      } else if (!voice.isListening && !isBusy) {
         setVisualState('idle');
       }
     } catch {
@@ -669,6 +688,9 @@
       personality: dom.personalitySelect.value,
       autoEditWorkspace: dom.autoEditToggle.checked,
       wakeWordEnabled: dom.wakeWordToggle.checked,
+      followUpMode: dom.followUpToggle.checked,
+      sttLang: dom.sttLangSelect.value,
+      defaultCity: dom.defaultCityInput.value.trim(),
       autoLearnWeb: dom.autoLearnToggle.checked,
       autoCheckUpdates: dom.autoUpdateToggle.checked,
       hideFromScreenShare: dom.screenShareToggle.checked,
@@ -685,10 +707,33 @@
     toggleSettings(false);
     showBubble(
       saved.hasApiKey
-        ? `Saved v${saved.version || '4.0'}! ${saved.model} + Creature Team active.`
-        : `Saved v${saved.version || '4.0'} in Demo Mode. Core Ethics Shield is locked ON.`
+        ? `Saved v${saved.version || '4.1'}! AI Assistant + ${saved.model} active.`
+        : `Saved v${saved.version || '4.1'} in Demo Mode. AI Assistant + Core Ethics ON.`
     );
   });
+
+  if (dom.assistantChips) {
+    dom.assistantChips.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-prompt]');
+      if (!btn) return;
+      const promptText = btn.getAttribute('data-prompt');
+      if (promptText) handleUserPrompt(promptText);
+    });
+  }
+
+  if (api.onAlarmRinging) {
+    api.onAlarmRinging(async (alarm) => {
+      wakeFromNap();
+      orb.spawnPulse(1.0);
+      voice.playAlarmChime();
+      const msg = `Alarm! ${alarm && alarm.label ? alarm.label : 'Time is up!'}`;
+      showBubble(msg, '', 'Alarm');
+      setVisualState('speaking');
+      refreshMemoryStats();
+      await voice.speak(msg);
+      if (!voice.isListening && !isBusy) setVisualState('idle');
+    });
+  }
 
   if (api.onBrainUpdated) {
     api.onBrainUpdated(renderBrainStats);

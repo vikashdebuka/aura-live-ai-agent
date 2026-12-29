@@ -1,13 +1,13 @@
 {
   "name": "aura-live-ai-agent",
-  "version": "4.0.0",
-  "description": "Autonomous Boss AI desktop creature with Gemini 3.8/4 support, OS-encrypted keys, screen-share privacy, emergency Stop, audit trail, reference images, Living Brain, Core Ethics, and creature swarm.",
+  "version": "4.1.0",
+  "description": "Everyday voice AI Assistant (Alexa-style weather, news, lists, alarms, routines, conversions, Follow-Up Mode) + autonomous Boss AI creature team with Gemini 3.8/4, OS-encrypted keys, Living Brain, and Core Ethics.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
     "generate-icons": "node src/icon-generator.js",
-    "check": "node --check main.js && node --check preload.js && node --check helper-preload.js && node --check src/agent-brain.js && node --check src/audit-log.js && node --check src/character-refs.js && node --check src/checkpoints.js && node --check src/ethics-guard.js && node --check src/living-brain.js && node --check src/memory-store.js && node --check src/secret-store.js && node --check src/skills.js && node --check src/team-manager.js && node --check src/updater.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js && node --check renderer/helper.js",
+    "check": "node --check main.js && node --check preload.js && node --check helper-preload.js && node --check src/agent-brain.js && node --check src/assistant-utils.js && node --check src/audit-log.js && node --check src/character-refs.js && node --check src/checkpoints.js && node --check src/ethics-guard.js && node --check src/living-brain.js && node --check src/memory-store.js && node --check src/secret-store.js && node --check src/skills.js && node --check src/team-manager.js && node --check src/updater.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js && node --check renderer/helper.js",
     "test": "node tests/agent-brain.test.js",
     "prebuild": "npm run generate-icons && npm test",
     "build": "electron-builder",
