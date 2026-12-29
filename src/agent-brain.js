@@ -2,9 +2,26 @@
 
 const { getCoreEthicsPrompt, evaluateRequest } = require('./ethics-guard');
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.8-flash';
+const DEFAULT_WORKER_MODEL = 'gemini-3.5-flash-lite';
+const LEGACY_MODEL_MAP = Object.freeze({
+  'gemini-2.0-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash-001': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
+  'gemini-3.5-flash': 'gemini-3.6-flash',
+  'gemini-4-argon': 'gemini-4-carbon'
+});
 const MAX_HISTORY_TURNS = 12;
 const MAX_TOOL_ROUNDS = 10;
+const MAX_API_RETRIES = 3;
+
+function normalizeModelId(modelId, fallback = DEFAULT_MODEL) {
+  const clean = String(modelId || '').trim();
+  if (!clean) return fallback;
+  return LEGACY_MODEL_MAP[clean] || clean;
+}
 
 const PERSONALITY_PROMPTS = {
   buddy: 'Personality: Playful, warm, curious floating desktop creature buddy. Concise (1 to 3 short spoken sentences), encouraging, never spammy.',
@@ -67,25 +84,43 @@ function trySafeArithmetic(text) {
 class AgentBrain {
   constructor(options = {}) {
     this.apiKey = options.apiKey || '';
-    this.model = options.model || DEFAULT_MODEL;
+    this.model = normalizeModelId(options.model, DEFAULT_MODEL);
     this.personality = PERSONALITY_PROMPTS[options.personality] ? options.personality : 'buddy';
     this.fetchImpl = options.fetchImpl || globalThis.fetch;
     this.skills = options.skills || null;
     this.memory = options.memory || null;
     this.livingBrain = options.livingBrain || null;
+    this.auditLog = options.auditLog || null;
     this.getWorkspaceDir = options.getWorkspaceDir || (() => '');
     this.onStep = options.onStep || (() => {});
     this.onUsage = options.onUsage || (() => {});
     this.agentName = options.agentName || 'Aura';
     this.isWorker = Boolean(options.isWorker);
+    this.aborted = false;
+    this.activeController = null;
     this.history = [];
     this.jokeIndex = 0;
   }
 
   configure({ apiKey, model, personality }) {
     if (typeof apiKey === 'string') this.apiKey = apiKey.trim();
-    if (typeof model === 'string' && model.trim()) this.model = model.trim();
+    if (typeof model === 'string' && model.trim()) this.model = normalizeModelId(model, DEFAULT_MODEL);
     if (typeof personality === 'string' && PERSONALITY_PROMPTS[personality]) this.personality = personality;
+  }
+
+  abort() {
+    this.aborted = true;
+    if (this.activeController) {
+      try {
+        this.activeController.abort();
+      } catch {
+        // ignore
+      }
+      this.activeController = null;
+    }
+    if (this.auditLog) {
+      this.auditLog.record({ actor: this.agentName, role: this.isWorker ? 'worker' : 'boss', event: 'abort', status: 'stopped', detail: 'Stopped by user' });
+    }
   }
 
   getActiveApiKey() {
@@ -143,6 +178,7 @@ class AgentBrain {
   }
 
   async respond(userText) {
+    this.aborted = false;
     const prompt = String(userText || '').trim();
     if (!prompt) {
       return {
@@ -161,6 +197,9 @@ class AgentBrain {
     const ethics = evaluateRequest(prompt);
     if (!ethics.allowed) {
       if (this.livingBrain) this.livingBrain.recordEthicsBlock();
+      if (this.auditLog) {
+        this.auditLog.record({ actor: this.agentName, event: 'ethics_block', status: 'blocked', detail: ethics.category });
+      }
       return {
         text: ethics.reason,
         source: 'ethics',
@@ -184,11 +223,23 @@ class AgentBrain {
 
     try {
       const liveReply = await this.callGeminiWithTools(prompt, apiKey);
-      if (this.livingBrain && liveReply.source !== 'error') {
+      if (this.livingBrain && liveReply.source !== 'error' && liveReply.source !== 'stopped') {
         this.livingBrain.learnFromInteraction({ prompt, steps: liveReply.steps || [] });
       }
       return liveReply;
     } catch (error) {
+      if (this.aborted) {
+        return {
+          text: 'Stopped! Standing by whenever you are ready.',
+          source: 'stopped',
+          skill: 'Stopped',
+          steps: ['Stopped by user'],
+          action: null,
+          actions: [],
+          model: this.model,
+          personality: this.personality
+        };
+      }
       const message = error && error.message ? error.message : 'Unable to reach Gemini right now.';
       return {
         text: `${message} Switching to demo response so you can keep testing.`,
@@ -221,38 +272,67 @@ class AgentBrain {
       body.tools = [{ functionDeclarations: this.skills.declarations }];
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
-    try {
-      const response = await this.fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const apiMessage = payload && payload.error && payload.error.message
-          ? payload.error.message
-          : `Gemini returned HTTP ${response.status}.`;
-        throw new Error(apiMessage);
+    let lastError = null;
+    for (let attempt = 0; attempt < MAX_API_RETRIES; attempt++) {
+      if (this.aborted) throw new Error('Stopped by user.');
+      const controller = new AbortController();
+      this.activeController = controller;
+      const timeout = setTimeout(() => controller.abort(), 30000);
+      try {
+        const response = await this.fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal
+        });
+        const payload = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          const retryable = response.status === 429 || response.status === 500 || response.status === 503;
+          const apiMessage = payload && payload.error && payload.error.message
+            ? payload.error.message
+            : `Gemini returned HTTP ${response.status}.`;
+          lastError = new Error(apiMessage);
+          if (retryable && attempt < MAX_API_RETRIES - 1 && !this.aborted) {
+            const retryAfterHeader = response.headers && typeof response.headers.get === 'function'
+              ? Number(response.headers.get('retry-after'))
+              : 0;
+            const backoffMs = retryAfterHeader > 0
+              ? Math.min(5000, retryAfterHeader * 1000)
+              : Math.min(4000, 350 * Math.pow(2, attempt) + Math.floor(Math.random() * 180));
+            this.onStep(`Retrying Gemini (${response.status})...`);
+            await new Promise((r) => setTimeout(r, backoffMs));
+            continue;
+          }
+          throw lastError;
+        }
+
+        if (payload && payload.usageMetadata) {
+          this.onUsage({
+            promptTokens: payload.usageMetadata.promptTokenCount || 0,
+            outputTokens: payload.usageMetadata.candidatesTokenCount || 0,
+            totalTokens: payload.usageMetadata.totalTokenCount || 0
+          }, this.agentName);
+        }
+        return payload;
+      } catch (err) {
+        if (this.aborted) throw new Error('Stopped by user.');
+        if (err && err.name === 'AbortError') {
+          lastError = new Error('Gemini took too long to respond.');
+          throw lastError;
+        }
+        lastError = err;
+        if (attempt < MAX_API_RETRIES - 1 && !/HTTP 40[0134]/i.test(String(err.message || ''))) {
+          await new Promise((r) => setTimeout(r, 300 * Math.pow(2, attempt)));
+          continue;
+        }
+        throw err;
+      } finally {
+        clearTimeout(timeout);
+        if (this.activeController === controller) this.activeController = null;
       }
-      if (payload && payload.usageMetadata) {
-        this.onUsage({
-          promptTokens: payload.usageMetadata.promptTokenCount || 0,
-          outputTokens: payload.usageMetadata.candidatesTokenCount || 0,
-          totalTokens: payload.usageMetadata.totalTokenCount || 0
-        }, this.agentName);
-      }
-      return payload;
-    } catch (err) {
-      if (err && err.name === 'AbortError') {
-        throw new Error('Gemini took too long to respond.');
-      }
-      throw err;
-    } finally {
-      clearTimeout(timeout);
     }
+    throw lastError || new Error('Gemini request failed.');
   }
 
   async callGeminiWithTools(prompt, apiKey) {
@@ -604,8 +684,11 @@ class AgentBrain {
 module.exports = {
   AgentBrain,
   DEFAULT_MODEL,
+  DEFAULT_WORKER_MODEL,
+  LEGACY_MODEL_MAP,
   MAX_TOOL_ROUNDS,
   PERSONALITY_PROMPTS,
+  normalizeModelId,
   parseTimerRequest,
   trySafeArithmetic
 };

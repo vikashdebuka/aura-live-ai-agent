@@ -1,6 +1,16 @@
-# Aura v3.1 — Self-Learning Boss AI Creature Team
+# Aura v4.0 — Research-Upgraded Boss AI Creature Team
 
-Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, hires helper creatures to work in parallel, lets you **customize each character's look with your own reference image**, **continuously learns from real-world experience and the web without requiring app code updates**, offers **in-app update controls**, and protects every action with an **immutable Core Ethics Shield**.
+Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, hires helper creatures to work in parallel, lets you **customize each character with your own reference image**, **continuously learns from real-world experience and the web**, and protects every action with an **immutable Core Ethics Shield**.
+
+## What's New in v4.0 (Live Web Research Upgrades)
+Based on current **December 2026** Google AI Studio, Electron Security, and Agent UX best practices:
+- **Migrated off Retired Gemini 2.0/2.5 Models:** `gemini-2.0-flash` shut down June 1, 2026 and `gemini-2.5-*` is deprecated. Defaults upgraded to **`gemini-3.8-flash`** (Boss), **`gemini-4-carbon`** / **`gemini-4-neon`** (options), and **`gemini-3.5-flash-lite`** (fast/low-cost helper swarm) — with automatic legacy config migration!
+- **OS-Encrypted API Key Storage (`electron.safeStorage`):** Keys are encrypted at rest (Windows DPAPI / macOS Keychain / Linux secret store) and **never sent back raw to the renderer** (masked preview only).
+- **Screen-Share Privacy (`setContentProtection`):** Toggle **Hide from screen share** in Settings or the tray menu so Aura & helper creatures stay visible to you while hidden from Zoom/Teams/Meet/OBS!
+- **Emergency Stop / Abort (`⏹ Stop` or `Esc`):** Instantly cancels active Gemini requests and halts all running helper creatures mid-task.
+- **Click-Through Emergency Hotkey (`Ctrl+Shift+X`):** Debounced global toggle so you never lose mouse control over fullscreen apps.
+- **Resilient `429`/`503` Retry Backoff:** Automatic exponential backoff with jitter & `Retry-After` support so parallel creature swarms never trip over brief rate limits.
+- **Structured Audit Trail (`userData/audit.jsonl`):** Logs tool approvals, shell commands, file edits, undo events, team hires, and ethics blocks — viewable straight from **Settings → Open Log**.
 
 ## What's New in v3.1
 

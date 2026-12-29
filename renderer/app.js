@@ -70,6 +70,10 @@
     brainStats: document.getElementById('brain-stats'),
     resetBrainBtn: document.getElementById('reset-brain-btn'),
     autoUpdateToggle: document.getElementById('auto-update-toggle'),
+    screenShareToggle: document.getElementById('screen-share-toggle'),
+    auditStats: document.getElementById('audit-stats'),
+    openAuditBtn: document.getElementById('open-audit-btn'),
+    stopBtn: document.getElementById('stop-btn'),
     usageStats: document.getElementById('usage-stats'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
     clearNotesBtn: document.getElementById('clear-notes-btn'),
@@ -298,9 +302,9 @@
     dom.modePill.textContent = live ? 'Gemini Live' : 'Demo';
     dom.modePill.classList.toggle('live', live);
     dom.keyStatusTag.textContent = currentConfig.usingEnvKey
-      ? 'Using ENV Key'
+      ? 'ENV Key'
       : live
-        ? 'Connected'
+        ? (currentConfig.keyStorage === 'os-encrypted' ? 'Encrypted (OS)' : 'Connected')
         : 'Demo Mode';
     dom.keyStatusTag.classList.toggle('live', live);
 
@@ -308,17 +312,25 @@
     dom.workspacePath.textContent = currentConfig.workspaceDir || 'No folder selected';
     dom.workspacePath.title = currentConfig.workspaceDir || '';
     dom.autoEditToggle.checked = Boolean(currentConfig.autoEditWorkspace);
-    dom.apiKeyInput.value = currentConfig.apiKey || '';
-    dom.modelSelect.value = currentConfig.model || 'gemini-2.5-flash';
-    dom.workerModelSelect.value = currentConfig.workerModel || 'gemini-2.0-flash';
+    dom.apiKeyInput.value = '';
+    dom.apiKeyInput.placeholder = currentConfig.keyPreview
+      ? `Saved (${currentConfig.keyPreview}) — enter new key to replace`
+      : 'Paste Gemini key (stored encrypted by OS)';
+    dom.modelSelect.value = currentConfig.model || 'gemini-3.8-flash';
+    dom.workerModelSelect.value = currentConfig.workerModel || 'gemini-3.5-flash-lite';
     dom.voiceSelect.value = currentConfig.voiceName || '';
     dom.rateSlider.value = String(currentConfig.voiceRate || 1.0);
     dom.rateReadout.textContent = `${(Number(currentConfig.voiceRate) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x`;
+    dom.screenShareToggle.checked = Boolean(currentConfig.hideFromScreenShare);
     dom.wakeWordToggle.checked = Boolean(currentConfig.wakeWordEnabled);
     dom.autoLearnToggle.checked = currentConfig.autoLearnWeb !== false;
     dom.autoUpdateToggle.checked = currentConfig.autoCheckUpdates !== false;
     dom.autoGreetToggle.checked = currentConfig.autoGreet !== false;
     dom.clickThroughToggle.checked = currentConfig.clickThrough !== false;
+
+    if (typeof currentConfig.auditCount === 'number') {
+      dom.auditStats.textContent = `Audit: ${currentConfig.auditCount} event${currentConfig.auditCount === 1 ? '' : 's'}`;
+    }
 
     if (currentConfig.brainStats) {
       renderBrainStats(currentConfig.brainStats);
@@ -370,6 +382,7 @@
     isBusy = true;
     clearSteps();
     dom.feedbackRow.classList.add('hidden');
+    dom.stopBtn.classList.remove('hidden');
     voice.stopListening();
     voice.stopSpeaking();
     setVisualState('thinking');
@@ -377,6 +390,7 @@
 
     try {
       const reply = await api.askAgent(cleaned);
+      dom.stopBtn.classList.add('hidden');
       const actionList = Array.isArray(reply && reply.actions)
         ? reply.actions
         : reply && reply.action
@@ -412,6 +426,7 @@
         setVisualState('idle');
       }
     } catch {
+      dom.stopBtn.classList.add('hidden');
       isBusy = false;
       setVisualState('error');
       showBubble('Something went wrong talking to my brain. Please try again.');
@@ -627,28 +642,51 @@
     showBubble('Living brain reset (Core Ethics remain locked ON).', '', 'Brain');
   });
 
+  async function triggerEmergencyStop() {
+    dom.stopBtn.classList.add('hidden');
+    voice.stopListening();
+    voice.stopSpeaking();
+    if (api.stopAgent) await api.stopAgent();
+    isBusy = false;
+    setVisualState('idle');
+    showBubble('Stopped Aura and all active helpers.', '', 'Stopped');
+  }
+
+  dom.stopBtn.addEventListener('click', triggerEmergencyStop);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && (isBusy || voice.isListening || voice.isSpeaking)) {
+      triggerEmergencyStop();
+    }
+  });
+  dom.openAuditBtn.addEventListener('click', () => {
+    if (api.openAuditLog) api.openAuditLog();
+  });
+
   dom.saveSettingsBtn.addEventListener('click', async () => {
     if (api.setBrainTopics) await api.setBrainTopics(dom.brainTopicsInput.value);
-    const saved = await api.saveConfig({
+    const enteredKey = dom.apiKeyInput.value.trim();
+    const payload = {
       personality: dom.personalitySelect.value,
       autoEditWorkspace: dom.autoEditToggle.checked,
       wakeWordEnabled: dom.wakeWordToggle.checked,
       autoLearnWeb: dom.autoLearnToggle.checked,
       autoCheckUpdates: dom.autoUpdateToggle.checked,
-      apiKey: dom.apiKeyInput.value.trim(),
+      hideFromScreenShare: dom.screenShareToggle.checked,
       model: dom.modelSelect.value,
       workerModel: dom.workerModelSelect.value,
       voiceName: dom.voiceSelect.value,
       voiceRate: Number(dom.rateSlider.value) || 1.0,
       autoGreet: dom.autoGreetToggle.checked,
       clickThrough: dom.clickThroughToggle.checked
-    });
+    };
+    if (enteredKey) payload.apiKey = enteredKey;
+    const saved = await api.saveConfig(payload);
     applyConfigToUi(saved);
     toggleSettings(false);
     showBubble(
       saved.hasApiKey
-        ? `Saved v${saved.version || '3.0'}! Living Brain + Core Ethics + Creature Team active.`
-        : `Saved v${saved.version || '3.0'} in Demo Mode. Core Ethics Shield is locked ON.`
+        ? `Saved v${saved.version || '4.0'}! ${saved.model} + Creature Team active.`
+        : `Saved v${saved.version || '4.0'} in Demo Mode. Core Ethics Shield is locked ON.`
     );
   });
 
@@ -689,6 +727,9 @@
       dom.teamPill.classList.toggle('hidden', count === 0);
       if (snap && snap.usage) {
         dom.usageStats.textContent = `Tokens: ${snap.usage.totalTokens || 0} (${snap.usage.calls || 0} calls)`;
+      }
+      if (snap && typeof snap.auditCount === 'number') {
+        dom.auditStats.textContent = `Audit: ${snap.auditCount} event${snap.auditCount === 1 ? '' : 's'}`;
       }
     });
   }
@@ -801,7 +842,12 @@
   api.onCommand((cmd) => {
     if (!cmd || !cmd.type) return;
     wakeFromNap();
-    if (cmd.type === 'listen') {
+    if (cmd.type === 'stopped') {
+      dom.stopBtn.classList.add('hidden');
+      isBusy = false;
+      setVisualState('idle');
+      showBubble('Stopped Aura and all active helpers.', '', 'Stopped');
+    } else if (cmd.type === 'listen') {
       orb.spawnPulse(0.8);
       if (!voice.isListening) voice.startListening();
     } else if (cmd.type === 'toggle-listen') {

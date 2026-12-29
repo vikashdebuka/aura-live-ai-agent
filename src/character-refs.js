@@ -207,7 +207,7 @@ class CharacterRefsStore {
     return map;
   }
 
-  async extractStylePalette({ role, apiKey, model = 'gemini-2.5-flash', fetchImpl = globalThis.fetch }) {
+  async extractStylePalette({ role, apiKey, model = 'gemini-3.8-flash', fetchImpl = globalThis.fetch }) {
     const cleanRole = sanitizeRole(role);
     if (!cleanRole) return { ok: false, error: 'Invalid character role.' };
     if (!apiKey || !String(apiKey).trim()) {

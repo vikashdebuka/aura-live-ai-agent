@@ -78,7 +78,7 @@
           <input
             id="api-key-input"
             type="password"
-            placeholder="AIza... (optional — leave blank for demo)"
+            placeholder="Paste new key (stored encrypted by OS)"
             autocomplete="off"
           />
         </label>
@@ -86,17 +86,18 @@
         <label class="field">
           <span class="field-label">Boss Model (Aura)</span>
           <select id="model-select">
-            <option value="gemini-2.5-flash">gemini-2.5-flash (Fast &amp; Vision)</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro (Deep Reasoning)</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash (Agents &amp; Coding)</option>
+            <option value="gemini-4-carbon">gemini-4-carbon (Strongest Reasoning)</option>
+            <option value="gemini-4-neon">gemini-4-neon (Fast Frontier)</option>
+            <option value="gemini-3.6-flash">gemini-3.6-flash (Balanced)</option>
           </select>
         </label>
 
         <label class="field">
-          <span class="field-label">Helper Creature Model (Fast &amp; Cheap)</span>
+          <span class="field-label">Helper Creature Model (Fast &amp; Low Cost)</span>
           <select id="worker-model-select">
-            <option value="gemini-2.0-flash">gemini-2.0-flash (Fast Swarm)</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash (Smart Swarm)</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Best for Swarm)</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash (Smart Swarm)</option>
           </select>
         </label>
 
@@ -115,6 +116,11 @@
         </label>
 
         <label class="toggle-row">
+          <span>Hide from screen share (Zoom/Meet/OBS)</span>
+          <input id="screen-share-toggle" type="checkbox" />
+        </label>
+
+        <label class="toggle-row">
           <span>Wake word ("Hey Aura")</span>
           <input id="wake-word-toggle" type="checkbox" />
         </label>
@@ -125,7 +131,7 @@
         </label>
 
         <label class="toggle-row">
-          <span>Click-through empty space</span>
+          <span>Click-through (Ctrl+Shift+X)</span>
           <input id="click-through-toggle" type="checkbox" checked />
         </label>
 
@@ -167,6 +173,11 @@
         </label>
 
         <div class="memory-summary">
+          <span id="audit-stats">Audit: 0 events</span>
+          <button id="open-audit-btn" class="inline-link-btn" type="button">Open Log</button>
+        </div>
+
+        <div class="memory-summary">
           <span id="usage-stats">Tokens: 0 (0 calls)</span>
           <button id="check-update-btn" class="inline-link-btn" type="button">Check Updates</button>
         </div>
@@ -204,6 +215,7 @@
         <span id="state-label" class="state-label">Ready</span>
         <span id="team-pill" class="skill-pill hidden">Team: 0</span>
         <span id="skill-pill" class="skill-pill hidden"></span>
+        <button id="stop-btn" class="stop-btn hidden" type="button" title="Stop Aura and all helpers (Esc)">⏹ Stop</button>
         <span id="mode-pill" class="mode-pill">Demo</span>
       </div>
       <p id="bubble-text" class="bubble-text">Hi! I'm Aura. What would you like me to do?</p>

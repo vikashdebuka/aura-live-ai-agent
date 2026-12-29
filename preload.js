@@ -4,9 +4,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('auraAPI', {
   askAgent: (text) => ipcRenderer.invoke('agent:ask', text),
+  stopAgent: () => ipcRenderer.invoke('agent:stop'),
   resetAgent: () => ipcRenderer.invoke('agent:reset'),
   approveAction: (payload) => ipcRenderer.invoke('agent:approve-action', payload),
   undoLastEdit: () => ipcRenderer.invoke('agent:undo'),
+  getAuditLog: () => ipcRenderer.invoke('audit:get'),
+  openAuditLog: () => ipcRenderer.invoke('audit:open'),
   getTeam: () => ipcRenderer.invoke('team:get'),
   hireAgent: (opts) => ipcRenderer.invoke('team:hire', opts),
   dismissAgent: (workerId) => ipcRenderer.invoke('team:dismiss', workerId),

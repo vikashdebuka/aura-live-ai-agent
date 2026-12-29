@@ -5,12 +5,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { AgentBrain, MAX_TOOL_ROUNDS, parseTimerRequest, trySafeArithmetic } = require('../src/agent-brain');
+const { AgentBrain, DEFAULT_MODEL, DEFAULT_WORKER_MODEL, MAX_TOOL_ROUNDS, normalizeModelId, parseTimerRequest, trySafeArithmetic } = require('../src/agent-brain');
+const { AuditLog } = require('../src/audit-log');
 const { CharacterRefsStore } = require('../src/character-refs');
 const { CheckpointStore } = require('../src/checkpoints');
 const { evaluateRequest, evaluateCommand, evaluateLearningEntry, getCoreEthicsPrompt } = require('../src/ethics-guard');
 const { LivingBrain } = require('../src/living-brain');
 const { MemoryStore } = require('../src/memory-store');
+const { decodeSecret, encodeSecret, maskApiKey } = require('../src/secret-store');
 const { createSkillExecutor, normalizeUrl } = require('../src/skills');
 const { TeamManager, ROLE_DEFS } = require('../src/team-manager');
 const { createTrayIconBuffer } = require('../src/tray-icon');
@@ -238,7 +240,73 @@ async function runTests() {
   assert.strictEqual(reloadedRefs.clearRole('coder').ok, true);
   assert.strictEqual(reloadedRefs.getPublicForRole('coder'), null);
 
-  // 12. Icons validity
+  // 12. v4.0 Research upgrades: 2026 model migration, safeStorage secrets, AuditLog, 429 retry, abort()
+  assert.strictEqual(DEFAULT_MODEL, 'gemini-3.8-flash');
+  assert.strictEqual(DEFAULT_WORKER_MODEL, 'gemini-3.5-flash-lite');
+  assert.strictEqual(normalizeModelId('gemini-2.0-flash'), 'gemini-3.5-flash-lite');
+  assert.strictEqual(normalizeModelId('gemini-2.5-pro'), 'gemini-3.8-flash');
+  assert.strictEqual(normalizeModelId('gemini-4-argon'), 'gemini-4-carbon');
+  assert.strictEqual(normalizeModelId('gemini-4-carbon'), 'gemini-4-carbon');
+
+  // OS secret encryption round-trip + legacy plaintext migration + masking
+  const fakeStorage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'dpapi',
+    encryptString: (s) => Buffer.from(s.split('').reverse().join(''), 'utf8'),
+    decryptString: (b) => b.toString('utf8').split('').reverse().join('')
+  };
+  const enc = encodeSecret('AIzaSySecretKey9876', fakeStorage);
+  assert.ok(enc.stored.startsWith('enc:'));
+  assert.strictEqual(enc.backend, 'os-encrypted');
+  assert.strictEqual(decodeSecret(enc.stored, fakeStorage).value, 'AIzaSySecretKey9876');
+  assert.strictEqual(decodeSecret('AIzaLegacyKey', fakeStorage).needsResave, true);
+  assert.strictEqual(maskApiKey('AIzaSySecretKey9876'), 'AIza••••9876');
+
+  // Structured AuditLog persistence
+  const auditPath = path.join(tmpDir, 'audit.jsonl');
+  const audit = new AuditLog(auditPath);
+  audit.record({ actor: 'Aura', event: 'shell_exec', detail: 'npm test' });
+  assert.strictEqual(audit.count, 1);
+  assert.match(fs.readFileSync(auditPath, 'utf8'), /shell_exec/);
+
+  // Exponential backoff retry on transient HTTP 429
+  let attempts = 0;
+  const retryBrain = new AgentBrain({
+    apiKey: 'test-key',
+    skills: bossSkills,
+    memory,
+    auditLog: audit,
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return { ok: false, status: 429, headers: { get: () => '0' }, json: async () => ({ error: { message: 'Rate limited' } }) };
+      }
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'Recovered after retry!' }] } }] }) };
+    }
+  });
+  const retried = await retryBrain.respond('Say hi');
+  assert.strictEqual(attempts, 2);
+  assert.strictEqual(retried.source, 'gemini');
+  assert.match(retried.text, /Recovered after retry/);
+
+  // Emergency abort() stops cleanly
+  const abortBrain = new AgentBrain({
+    apiKey: 'test-key',
+    auditLog: audit,
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    })
+  });
+  const abortPromise = abortBrain.respond('Long task');
+  setTimeout(() => abortBrain.abort(), 30);
+  const abortedReply = await abortPromise;
+  assert.strictEqual(abortedReply.source, 'stopped');
+
+  // 13. Icons validity
   const png = createTrayIconBuffer(32);
   assert.deepStrictEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   const ico = fs.readFileSync(path.join(__dirname, '..', 'assets', 'icon.ico'));
@@ -247,7 +315,7 @@ async function runTests() {
 
   if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('All Aura v3.1 Reference Images, Living Brain, Core Ethics, Team, Undo & EXE tests passed!');
+  console.log('All Aura v4.0 Research-Upgrade, Gemini 3.8/4, Security, Retry, Abort, Audit, Reference, Brain, Ethics & Team tests passed!');
 }
 
 runTests().catch((err) => {

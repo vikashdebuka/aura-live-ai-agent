@@ -69,8 +69,10 @@ class TeamManager extends EventEmitter {
   constructor(options = {}) {
     super();
     this.createWorkerBrain = options.createWorkerBrain || null;
-    this.getWorkerModel = options.getWorkerModel || (() => 'gemini-2.0-flash');
+    this.getWorkerModel = options.getWorkerModel || (() => 'gemini-3.5-flash-lite');
+    this.auditLog = options.auditLog || null;
     this.workers = new Map();
+    this.activeBrains = new Map();
     this.board = [];
     this.fileLocks = new Map();
     this.approvalQueue = [];
@@ -80,6 +82,26 @@ class TeamManager extends EventEmitter {
       totalTokens: 0,
       calls: 0
     };
+  }
+
+  abortAll() {
+    let stopped = 0;
+    for (const [id, b] of this.activeBrains.entries()) {
+      if (b && typeof b.abort === 'function') {
+        b.abort();
+        stopped += 1;
+      }
+      const w = this.workers.get(id);
+      if (w && w.status === 'working') {
+        w.status = 'stopped';
+        w.state = 'idle';
+        w.step = 'Stopped by user';
+        this.emit('worker-updated', this.getPublicWorker(w));
+      }
+      this.releaseWorkerLocks(id);
+    }
+    this.activeBrains.clear();
+    return stopped;
   }
 
   recordUsage({ promptTokens = 0, outputTokens = 0, totalTokens = 0 } = {}, author = 'Aura') {
@@ -295,6 +317,7 @@ class TeamManager extends EventEmitter {
         roleDef: def,
         onStep: (step) => update({ state: 'thinking', step })
       });
+      this.activeBrains.set(worker.id, brain);
       const boardContext = this.getBoardSummary(5);
       const workerPrompt = [
         `You are ${worker.name}, a specialized ${def.label} helper creature reporting directly to Aura (the Boss).`,
@@ -314,9 +337,9 @@ class TeamManager extends EventEmitter {
 
       const finalMsg = reply.text || `${worker.name} completed the task.`;
       update({
-        status: reply.source === 'error' ? 'error' : 'done',
-        state: reply.source === 'error' ? 'error' : 'speaking',
-        step: reply.source === 'error' ? 'Hit an issue' : 'Reported back to Aura',
+        status: reply.source === 'error' ? 'error' : (reply.source === 'stopped' ? 'stopped' : 'done'),
+        state: reply.source === 'error' ? 'error' : (reply.source === 'stopped' ? 'idle' : 'speaking'),
+        step: reply.source === 'error' ? 'Hit an issue' : (reply.source === 'stopped' ? 'Stopped by user' : 'Reported back to Aura'),
         result: finalMsg,
         finishedAt: new Date().toISOString()
       });
@@ -329,6 +352,7 @@ class TeamManager extends EventEmitter {
       this.emit('worker-completed', this.getPublicWorker(worker));
       return msg;
     } finally {
+      this.activeBrains.delete(worker.id);
       this.releaseWorkerLocks(worker.id);
     }
   }
