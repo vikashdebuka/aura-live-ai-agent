@@ -1,0 +1,594 @@
+(() => {
+  'use strict';
+
+  const GREETINGS = {
+    buddy: [
+      'Hi! I am Aura. What would you like me to do?',
+      'Ready to float around and help! What are we doing today?'
+    ],
+    jarvis: [
+      'Aura online. All desktop skills ready. How may I assist?',
+      'Standing by. What is your next directive?'
+    ],
+    coach: [
+      'Hey champ! Ready to focus and crush a goal? Say "start a Pomodoro" anytime!',
+      'Focus Coach online! What are we knocking out first?'
+    ]
+  };
+
+  const IDLE_NAP_MS = 45000;
+
+  const dom = {
+    body: document.body,
+    speechBubble: document.getElementById('speech-bubble'),
+    stateLabel: document.getElementById('state-label'),
+    skillPill: document.getElementById('skill-pill'),
+    modePill: document.getElementById('mode-pill'),
+    bubbleText: document.getElementById('bubble-text'),
+    transcriptLine: document.getElementById('transcript-line'),
+    promptForm: document.getElementById('prompt-form'),
+    promptInput: document.getElementById('prompt-input'),
+    orbHitbox: document.getElementById('orb-hitbox'),
+    orbCanvas: document.getElementById('orb-canvas'),
+    micBtn: document.getElementById('mic-btn'),
+    screenBtn: document.getElementById('screen-btn'),
+    typeBtn: document.getElementById('type-btn'),
+    muteBtn: document.getElementById('mute-btn'),
+    muteIconOn: document.getElementById('mute-icon-on'),
+    muteIconOff: document.getElementById('mute-icon-off'),
+    settingsBtn: document.getElementById('settings-btn'),
+    hideBtn: document.getElementById('hide-btn'),
+    settingsPanel: document.getElementById('settings-panel'),
+    settingsClose: document.getElementById('settings-close'),
+    personalitySelect: document.getElementById('personality-select'),
+    pickWorkspaceBtn: document.getElementById('pick-workspace-btn'),
+    workspacePath: document.getElementById('workspace-path'),
+    autoEditToggle: document.getElementById('auto-edit-toggle'),
+    apiKeyInput: document.getElementById('api-key-input'),
+    keyStatusTag: document.getElementById('key-status-tag'),
+    modelSelect: document.getElementById('model-select'),
+    voiceSelect: document.getElementById('voice-select'),
+    rateSlider: document.getElementById('rate-slider'),
+    rateReadout: document.getElementById('rate-readout'),
+    autoGreetToggle: document.getElementById('auto-greet-toggle'),
+    clickThroughToggle: document.getElementById('click-through-toggle'),
+    memoryStats: document.getElementById('memory-stats'),
+    clearNotesBtn: document.getElementById('clear-notes-btn'),
+    clearMemoryBtn: document.getElementById('clear-memory-btn'),
+    saveSettingsBtn: document.getElementById('save-settings-btn'),
+    stepLog: document.getElementById('step-log'),
+    timerChip: document.getElementById('timer-chip'),
+    timerKind: document.getElementById('timer-kind'),
+    timerLabel: document.getElementById('timer-label'),
+    timerCancel: document.getElementById('timer-cancel'),
+    approvalCard: document.getElementById('approval-card'),
+    approvalReason: document.getElementById('approval-reason'),
+    approvalCmd: document.getElementById('approval-cmd'),
+    approvalAllow: document.getElementById('approval-allow'),
+    approvalDeny: document.getElementById('approval-deny')
+  };
+
+  const api = window.auraAPI;
+  const orb = new window.HolographicOrb(dom.orbCanvas);
+  orb.start();
+
+  let appState = 'idle';
+  let currentConfig = { personality: 'buddy' };
+  let isBusy = false;
+  let ignoreMouseActive = null;
+  let timerInterval = null;
+  let timerEndAt = 0;
+  let timerKind = 'timer';
+  let pendingApproval = null;
+  let idleNapTimeout = null;
+
+  function scheduleIdleNap() {
+    clearTimeout(idleNapTimeout);
+    if (currentConfig.personality !== 'buddy' || isBusy) return;
+    idleNapTimeout = setTimeout(() => {
+      if (appState === 'idle' && !isBusy && !voice.isListening && !voice.isSpeaking) {
+        setVisualState('sleep', 'Napping');
+      }
+    }, IDLE_NAP_MS);
+  }
+
+  function wakeFromNap() {
+    if (appState === 'sleep') {
+      setVisualState('idle');
+      orb.spawnPulse(0.6);
+    }
+    scheduleIdleNap();
+  }
+
+  function setVisualState(state, customLabel) {
+    appState = state;
+    dom.body.dataset.state = state;
+    orb.setState(state);
+    dom.micBtn.classList.toggle('active', state === 'listening');
+
+    const labels = {
+      idle: 'Ready',
+      listening: 'Listening',
+      thinking: 'Thinking',
+      speaking: 'Speaking',
+      error: 'Notice',
+      sleep: 'Napping'
+    };
+    dom.stateLabel.textContent = customLabel || labels[state] || 'Ready';
+    if (state === 'idle') scheduleIdleNap();
+  }
+
+  function showBubble(text, transcript = '', skillName = '') {
+    dom.speechBubble.classList.remove('collapsed');
+    dom.bubbleText.textContent = text;
+    if (transcript) {
+      dom.transcriptLine.textContent = transcript;
+      dom.transcriptLine.classList.remove('hidden');
+    } else {
+      dom.transcriptLine.classList.add('hidden');
+      dom.transcriptLine.textContent = '';
+    }
+    if (skillName) {
+      dom.skillPill.textContent = skillName;
+      dom.skillPill.classList.remove('hidden');
+    } else {
+      dom.skillPill.classList.add('hidden');
+      dom.skillPill.textContent = '';
+    }
+  }
+
+  function clearSteps() {
+    dom.stepLog.innerHTML = '';
+    dom.stepLog.classList.add('hidden');
+  }
+
+  function appendStep(stepText) {
+    if (!stepText) return;
+    const row = document.createElement('div');
+    row.className = 'step-log-item';
+    row.textContent = stepText;
+    dom.stepLog.appendChild(row);
+    dom.stepLog.classList.remove('hidden');
+    dom.stepLog.scrollTop = dom.stepLog.scrollHeight;
+  }
+
+  function showApprovalCard(action) {
+    pendingApproval = action;
+    const isFile = action.kind === 'file_write';
+    dom.approvalAllow.textContent = isFile ? 'Apply Edit' : 'Run Command';
+    dom.approvalReason.textContent = action.reason || (isFile ? 'Approve writing this workspace file.' : 'Confirm before Aura runs this command.');
+    dom.approvalCmd.textContent = action.command || action.displayPath || '';
+    dom.approvalCard.classList.remove('hidden');
+  }
+
+  function hideApprovalCard() {
+    pendingApproval = null;
+    dom.approvalCard.classList.add('hidden');
+  }
+
+  function formatDuration(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function cancelTimer() {
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
+    dom.timerChip.classList.add('hidden');
+  }
+
+  function startTimer(durationMs, label, kind = 'timer') {
+    cancelTimer();
+    timerEndAt = Date.now() + durationMs;
+    timerKind = kind;
+    dom.timerKind.textContent = kind === 'pomodoro' ? 'Focus' : kind === 'break' ? 'Break' : kind === 'reminder' ? 'Reminder' : 'Timer';
+    dom.timerLabel.textContent = formatDuration(durationMs);
+    dom.timerChip.classList.remove('hidden');
+
+    timerInterval = setInterval(async () => {
+      const remaining = timerEndAt - Date.now();
+      if (remaining <= 0) {
+        cancelTimer();
+        let doneMsg = `Your ${label} is done!`;
+        if (timerKind === 'pomodoro') {
+          const res = await api.completePomodoro();
+          const count = res && res.pomodoroCount ? res.pomodoroCount : 1;
+          currentConfig.pomodoroCount = count;
+          updateMemoryStats();
+          doneMsg = `Pomodoro complete! That is ${count} focus session${count === 1 ? '' : 's'} finished. Take a quick breather!`;
+        }
+        wakeFromNap();
+        showBubble(doneMsg, '', timerKind === 'pomodoro' ? 'Focus Coach' : 'Timer');
+        orb.spawnPulse(1.0);
+        setVisualState('speaking');
+        voice.speak(doneMsg);
+      } else {
+        dom.timerLabel.textContent = formatDuration(remaining);
+      }
+    }, 250);
+  }
+
+  function updateMemoryStats() {
+    const notes = Number(currentConfig.memoryCount) || 0;
+    const poms = Number(currentConfig.pomodoroCount) || 0;
+    dom.memoryStats.textContent = `Memory: ${notes} note${notes === 1 ? '' : 's'} • ${poms} Pomodoro${poms === 1 ? '' : 's'}`;
+  }
+
+  function populateVoices(voices) {
+    const previous = currentConfig.voiceName || '';
+    dom.voiceSelect.innerHTML = '<option value="">System Default</option>';
+    const sorted = [...voices].sort((a, b) => a.name.localeCompare(b.name));
+    for (const v of sorted) {
+      const opt = document.createElement('option');
+      opt.value = v.name;
+      opt.textContent = `${v.name} (${v.lang})`;
+      dom.voiceSelect.appendChild(opt);
+    }
+    dom.voiceSelect.value = previous;
+  }
+
+  const voice = new window.VoiceEngine({
+    onInterim: (text) => {
+      dom.transcriptLine.textContent = text;
+      dom.transcriptLine.classList.remove('hidden');
+    },
+    onFinal: (spokenText) => {
+      handleUserPrompt(spokenText);
+    },
+    onStateChange: (next) => {
+      if (!isBusy) {
+        setVisualState(next);
+      }
+    },
+    onAudioLevel: (lvl) => {
+      orb.setAudioLevel(lvl);
+    },
+    onError: (message) => {
+      setVisualState('error');
+      showBubble(message);
+      dom.promptForm.classList.remove('hidden');
+      setTimeout(() => {
+        if (appState === 'error' && !isBusy) setVisualState('idle');
+      }, 3600);
+    },
+    onVoicesLoaded: populateVoices
+  });
+
+  function applyConfigToUi(cfg) {
+    currentConfig = { ...currentConfig, ...(cfg || {}) };
+    voice.configure({
+      muted: Boolean(currentConfig.voiceMuted),
+      rate: Number(currentConfig.voiceRate) || 1.0,
+      voiceName: currentConfig.voiceName || ''
+    });
+
+    dom.muteBtn.classList.toggle('muted', Boolean(currentConfig.voiceMuted));
+    dom.muteIconOn.classList.toggle('hidden', Boolean(currentConfig.voiceMuted));
+    dom.muteIconOff.classList.toggle('hidden', !currentConfig.voiceMuted);
+
+    const live = Boolean(currentConfig.hasApiKey);
+    dom.modePill.textContent = live ? 'Gemini Live' : 'Demo';
+    dom.modePill.classList.toggle('live', live);
+    dom.keyStatusTag.textContent = currentConfig.usingEnvKey
+      ? 'Using ENV Key'
+      : live
+        ? 'Connected'
+        : 'Demo Mode';
+    dom.keyStatusTag.classList.toggle('live', live);
+
+    dom.personalitySelect.value = currentConfig.personality || 'buddy';
+    dom.workspacePath.textContent = currentConfig.workspaceDir || 'No folder selected';
+    dom.workspacePath.title = currentConfig.workspaceDir || '';
+    dom.autoEditToggle.checked = Boolean(currentConfig.autoEditWorkspace);
+    dom.apiKeyInput.value = currentConfig.apiKey || '';
+    dom.modelSelect.value = currentConfig.model || 'gemini-2.5-flash';
+    dom.voiceSelect.value = currentConfig.voiceName || '';
+    dom.rateSlider.value = String(currentConfig.voiceRate || 1.0);
+    dom.rateReadout.textContent = `${(Number(currentConfig.voiceRate) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x`;
+    dom.autoGreetToggle.checked = currentConfig.autoGreet !== false;
+    dom.clickThroughToggle.checked = currentConfig.clickThrough !== false;
+    updateMemoryStats();
+    scheduleIdleNap();
+  }
+
+  async function refreshMemoryStats() {
+    try {
+      const mem = await api.getMemory();
+      currentConfig.memoryCount = mem.totalNotes || 0;
+      currentConfig.pomodoroCount = mem.pomodoroCount || 0;
+      updateMemoryStats();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleUserPrompt(text) {
+    const cleaned = String(text || '').trim();
+    if (!cleaned || isBusy) return;
+
+    wakeFromNap();
+    isBusy = true;
+    clearSteps();
+    voice.stopListening();
+    voice.stopSpeaking();
+    setVisualState('thinking');
+    showBubble('Working...', `You: "${cleaned}"`);
+
+    try {
+      const reply = await api.askAgent(cleaned);
+      const actionList = Array.isArray(reply && reply.actions)
+        ? reply.actions
+        : reply && reply.action
+          ? [reply.action]
+          : [];
+
+      if (Array.isArray(reply && reply.steps) && dom.stepLog.children.length === 0) {
+        reply.steps.forEach((s) => appendStep(s));
+      }
+
+      for (const act of actionList) {
+        if (act.type === 'timer') {
+          startTimer(act.durationMs, act.label, act.kind || 'timer');
+        } else if (act.type === 'approval_required') {
+          showApprovalCard(act);
+        } else if (act.type === 'personality' && act.mode) {
+          currentConfig.personality = act.mode;
+          dom.personalitySelect.value = act.mode;
+        }
+      }
+
+      isBusy = false;
+      const responseText = (reply && reply.text) || 'Ready for your next command!';
+      setVisualState(reply && reply.source === 'error' ? 'error' : 'speaking');
+      showBubble(responseText, `You: "${cleaned}"`, (reply && reply.skill) || '');
+      refreshMemoryStats();
+      await voice.speak(responseText);
+      if (!voice.isListening && !isBusy) {
+        setVisualState('idle');
+      }
+    } catch {
+      isBusy = false;
+      setVisualState('error');
+      showBubble('Something went wrong talking to my brain. Please try again.');
+    }
+  }
+
+  function toggleListening() {
+    wakeFromNap();
+    if (voice.isSpeaking) {
+      voice.stopSpeaking();
+      setVisualState('idle');
+      return;
+    }
+    if (voice.isListening) {
+      voice.stopListening();
+      setVisualState('idle');
+      return;
+    }
+    const started = voice.startListening();
+    if (!started) {
+      dom.promptInput.focus();
+    }
+  }
+
+  function toggleSettings(forceOpen) {
+    wakeFromNap();
+    const willOpen = typeof forceOpen === 'boolean'
+      ? forceOpen
+      : dom.settingsPanel.classList.contains('hidden');
+    dom.settingsPanel.classList.toggle('hidden', !willOpen);
+    dom.body.dataset.settings = willOpen ? 'open' : 'closed';
+    if (willOpen) refreshMemoryStats();
+  }
+
+  function updatePointerPassThrough(target) {
+    const isInteractive = Boolean(target && target.closest && target.closest('.interactive'));
+    const shouldIgnore = !isInteractive;
+    if (shouldIgnore !== ignoreMouseActive) {
+      ignoreMouseActive = shouldIgnore;
+      api.setIgnoreMouseEvents(shouldIgnore);
+    }
+  }
+
+  document.addEventListener('pointermove', (event) => {
+    updatePointerPassThrough(event.target);
+    if (event.target && event.target.closest && event.target.closest('.interactive')) {
+      wakeFromNap();
+    }
+  });
+
+  document.addEventListener('pointerleave', () => {
+    ignoreMouseActive = true;
+    api.setIgnoreMouseEvents(true);
+  });
+
+  // Creature drag vs click handling
+  let dragState = null;
+  dom.orbHitbox.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    wakeFromNap();
+    dragState = {
+      startScreenX: event.screenX,
+      startScreenY: event.screenY,
+      lastScreenX: event.screenX,
+      lastScreenY: event.screenY,
+      moved: false
+    };
+    dom.orbHitbox.setPointerCapture(event.pointerId);
+  });
+
+  dom.orbHitbox.addEventListener('pointermove', (event) => {
+    if (!dragState) return;
+    const dx = event.screenX - dragState.lastScreenX;
+    const dy = event.screenY - dragState.lastScreenY;
+    const total = Math.hypot(event.screenX - dragState.startScreenX, event.screenY - dragState.startScreenY);
+    if (total > 5) dragState.moved = true;
+    if (dragState.moved && (dx !== 0 || dy !== 0)) {
+      api.moveWindowBy(dx, dy);
+      dragState.lastScreenX = event.screenX;
+      dragState.lastScreenY = event.screenY;
+    }
+  });
+
+  dom.orbHitbox.addEventListener('pointerup', (event) => {
+    if (!dragState) return;
+    const wasClick = !dragState.moved;
+    dragState = null;
+    if (dom.orbHitbox.hasPointerCapture(event.pointerId)) {
+      dom.orbHitbox.releasePointerCapture(event.pointerId);
+    }
+    if (wasClick) {
+      toggleListening();
+    }
+  });
+
+  dom.orbHitbox.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggleListening();
+    }
+  });
+
+  // Unified approval card buttons (shell commands + workspace file writes)
+  dom.approvalAllow.addEventListener('click', async () => {
+    const action = pendingApproval;
+    hideApprovalCard();
+    if (!action) return;
+    const isFile = action.kind === 'file_write';
+    setVisualState('thinking');
+    showBubble(isFile ? `Saving ${action.displayPath}...` : `Running "${action.command}"...`, '', isFile ? 'Write File' : 'Terminal');
+    const res = await api.approveAction(action);
+    appendStep(isFile ? `Applied ${action.displayPath}` : `Ran ${action.command}`);
+    setVisualState(res.ok ? 'speaking' : 'error');
+    const msg = res.ok ? `Done! ${res.output}` : `Failed: ${res.output}`;
+    showBubble(msg, '', isFile ? 'Workspace' : 'Terminal');
+    await voice.speak(res.ok ? (isFile ? 'File saved.' : 'Command finished.') : 'That action failed.');
+    setVisualState('idle');
+  });
+
+  dom.approvalDeny.addEventListener('click', () => {
+    hideApprovalCard();
+    showBubble('Cancelled safely — no changes were made.', '', 'Safety');
+  });
+
+  dom.pickWorkspaceBtn.addEventListener('click', async () => {
+    const saved = await api.pickWorkspace();
+    applyConfigToUi(saved);
+  });
+
+  // Control buttons
+  dom.micBtn.addEventListener('click', toggleListening);
+  dom.screenBtn.addEventListener('click', () => handleUserPrompt('Look at my screen and tell me what you see'));
+  dom.typeBtn.addEventListener('click', () => {
+    const opening = dom.promptForm.classList.contains('hidden');
+    dom.promptForm.classList.toggle('hidden', !opening);
+    if (opening) dom.promptInput.focus();
+  });
+
+  dom.muteBtn.addEventListener('click', async () => {
+    const nextMuted = !currentConfig.voiceMuted;
+    const saved = await api.saveConfig({ voiceMuted: nextMuted });
+    applyConfigToUi(saved);
+  });
+
+  dom.settingsBtn.addEventListener('click', () => toggleSettings());
+  dom.settingsClose.addEventListener('click', () => toggleSettings(false));
+  dom.hideBtn.addEventListener('click', () => api.hideWindow());
+  dom.timerCancel.addEventListener('click', cancelTimer);
+
+  dom.rateSlider.addEventListener('input', () => {
+    const val = Number(dom.rateSlider.value);
+    dom.rateReadout.textContent = `${val.toFixed(2).replace(/\.00$/, '.0')}x`;
+  });
+
+  dom.saveSettingsBtn.addEventListener('click', async () => {
+    const saved = await api.saveConfig({
+      personality: dom.personalitySelect.value,
+      autoEditWorkspace: dom.autoEditToggle.checked,
+      apiKey: dom.apiKeyInput.value.trim(),
+      model: dom.modelSelect.value,
+      voiceName: dom.voiceSelect.value,
+      voiceRate: Number(dom.rateSlider.value) || 1.0,
+      autoGreet: dom.autoGreetToggle.checked,
+      clickThrough: dom.clickThroughToggle.checked
+    });
+    applyConfigToUi(saved);
+    toggleSettings(false);
+    showBubble(
+      saved.hasApiKey
+        ? `Saved! Gemini Live + all coding & desktop skills active in ${saved.personality} mode.`
+        : `Saved in Demo Mode (${saved.personality} personality). Ready whenever you are!`
+    );
+  });
+
+  dom.clearMemoryBtn.addEventListener('click', async () => {
+    await api.resetAgent();
+    clearSteps();
+    toggleSettings(false);
+    showBubble('Fresh chat! What would you like me to do?');
+  });
+
+  dom.clearNotesBtn.addEventListener('click', async () => {
+    const saved = await api.clearMemory();
+    applyConfigToUi(saved);
+    showBubble('Memory notebook cleared.', '', 'Memory');
+  });
+
+  dom.promptForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const value = dom.promptInput.value.trim();
+    if (!value) return;
+    dom.promptInput.value = '';
+    handleUserPrompt(value);
+  });
+
+  if (api.onStep) {
+    api.onStep((payload) => {
+      if (payload && payload.step) appendStep(payload.step);
+    });
+  }
+
+  api.onCommand((cmd) => {
+    if (!cmd || !cmd.type) return;
+    wakeFromNap();
+    if (cmd.type === 'listen') {
+      orb.spawnPulse(0.8);
+      if (!voice.isListening) voice.startListening();
+    } else if (cmd.type === 'toggle-listen') {
+      toggleListening();
+    } else if (cmd.type === 'wake') {
+      orb.spawnPulse(0.75);
+      showBubble('I am right here! What would you like me to do?');
+    } else if (cmd.type === 'open-settings') {
+      toggleSettings(true);
+    } else if (cmd.type === 'config-updated' && cmd.config) {
+      applyConfigToUi(cmd.config);
+    }
+  });
+
+  async function boot() {
+    const cfg = await api.getConfig();
+    applyConfigToUi(cfg);
+
+    const pool = GREETINGS[cfg.personality] || GREETINGS.buddy;
+    const greeting = pool[Math.floor(Math.random() * pool.length)];
+    showBubble(greeting);
+    orb.spawnPulse(0.85);
+
+    if (!voice.sttSupported) {
+      dom.promptForm.classList.remove('hidden');
+    }
+
+    if (cfg.autoGreet !== false) {
+      setTimeout(() => {
+        voice.speak(greeting);
+      }, 650);
+    }
+  }
+
+  boot();
+})();

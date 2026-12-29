@@ -1,0 +1,95 @@
+{
+  "name": "aura-live-ai-agent",
+  "version": "1.0.0",
+  "description": "Autonomous floating sky-spirit AI coding & desktop companion with zero app background.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "generate-icons": "node src/icon-generator.js",
+    "check": "node --check main.js && node --check preload.js && node --check src/agent-brain.js && node --check src/memory-store.js && node --check src/skills.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js",
+    "test": "node tests/agent-brain.test.js",
+    "prebuild": "npm run generate-icons && npm test",
+    "build": "electron-builder",
+    "build:win": "electron-builder --win",
+    "build:win:portable": "electron-builder --win portable",
+    "build:win:installer": "electron-builder --win nsis",
+    "build:mac": "electron-builder --mac",
+    "build:linux": "electron-builder --linux"
+  },
+  "keywords": [
+    "ai-agent",
+    "coding-agent",
+    "electron",
+    "voice-assistant",
+    "transparent-overlay",
+    "gemini",
+    "windows-exe"
+  ],
+  "author": "Aura AI",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.aura.live-ai-agent",
+    "productName": "Aura",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Aura AI Agent",
+      "artifactName": "Aura-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "Aura-Portable-${version}.exe"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Aura uses your microphone to hear your voice commands."
+      }
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility"
+    }
+  }
+}

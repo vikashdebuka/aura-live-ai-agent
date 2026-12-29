@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; img-src 'self' data:;"
+  />
+  <title>Aura — Live AI Creature</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="stage" class="stage">
+    <!-- Floating Settings Panel (appears only when gear is clicked) -->
+    <section id="settings-panel" class="settings-panel interactive hidden" aria-label="Aura Settings">
+      <div class="settings-header">
+        <span class="settings-title">Aura Settings</span>
+        <button id="settings-close" class="icon-btn icon-btn-sm" title="Close settings" aria-label="Close settings">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="settings-body">
+        <label class="field">
+          <span class="field-label">Personality Mode</span>
+          <select id="personality-select">
+            <option value="buddy">Playful Buddy (warm &amp; expressive)</option>
+            <option value="jarvis">Calm Jarvis (crisp &amp; sharp)</option>
+            <option value="coach">Focus Coach (motivating &amp; Pomodoro)</option>
+          </select>
+        </label>
+
+        <div class="field">
+          <span class="field-label">
+            Coding Workspace
+            <button id="pick-workspace-btn" class="inline-link-btn" type="button">Choose Folder</button>
+          </span>
+          <div id="workspace-path" class="workspace-path">No folder selected</div>
+        </div>
+
+        <label class="toggle-row">
+          <span>Auto-apply file edits in workspace</span>
+          <input id="auto-edit-toggle" type="checkbox" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            Gemini API Key
+            <span id="key-status-tag" class="status-tag">Demo Mode</span>
+          </span>
+          <input
+            id="api-key-input"
+            type="password"
+            placeholder="AIza... (optional — leave blank for demo)"
+            autocomplete="off"
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Gemini Model</span>
+          <select id="model-select">
+            <option value="gemini-2.5-flash">gemini-2.5-flash (Fast &amp; Vision)</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro (Deep Reasoning)</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Voice</span>
+          <select id="voice-select">
+            <option value="">System Default</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            Speech Speed <span id="rate-readout" class="mono">1.0x</span>
+          </span>
+          <input id="rate-slider" type="range" min="0.7" max="1.5" step="0.05" value="1.0" />
+        </label>
+
+        <label class="toggle-row">
+          <span>Greet me when opened</span>
+          <input id="auto-greet-toggle" type="checkbox" checked />
+        </label>
+
+        <label class="toggle-row">
+          <span>Click-through empty space</span>
+          <input id="click-through-toggle" type="checkbox" checked />
+        </label>
+
+        <div class="memory-summary">
+          <span id="memory-stats">Memory: 0 notes • 0 Pomodoros</span>
+          <button id="clear-notes-btn" class="text-danger-btn" type="button">Clear Memory</button>
+        </div>
+      </div>
+
+      <div class="settings-footer">
+        <button id="clear-memory-btn" class="ghost-btn" type="button">Reset Chat</button>
+        <button id="save-settings-btn" class="primary-btn" type="button">Save</button>
+      </div>
+    </section>
+
+    <!-- System Command Approval Card (always requires explicit user confirmation) -->
+    <div id="approval-card" class="approval-card interactive hidden" role="alertdialog" aria-label="Approve command">
+      <div class="approval-header">Approve Command?</div>
+      <p id="approval-reason" class="approval-reason"></p>
+      <code id="approval-cmd" class="approval-cmd"></code>
+      <div class="approval-actions">
+        <button id="approval-deny" class="ghost-btn" type="button">Cancel</button>
+        <button id="approval-allow" class="primary-btn" type="button">Run Command</button>
+      </div>
+    </div>
+
+    <!-- Active Countdown Timer / Pomodoro Chip -->
+    <div id="timer-chip" class="timer-chip interactive hidden" role="status" aria-live="polite">
+      <span class="timer-dot"></span>
+      <span id="timer-kind" class="timer-kind">Timer</span>
+      <span id="timer-label" class="mono">00:00</span>
+      <button id="timer-cancel" class="timer-cancel" title="Cancel timer" aria-label="Cancel timer">×</button>
+    </div>
+
+    <!-- Floating Speech Bubble -->
+    <div id="speech-bubble" class="speech-bubble interactive" role="status" aria-live="polite">
+      <div class="bubble-meta">
+        <span class="agent-name">AURA</span>
+        <span id="state-label" class="state-label">Ready</span>
+        <span id="skill-pill" class="skill-pill hidden"></span>
+        <span id="mode-pill" class="mode-pill">Demo</span>
+      </div>
+      <p id="bubble-text" class="bubble-text">Hi! I'm Aura. What would you like me to do?</p>
+      <div id="step-log" class="step-log hidden"></div>
+      <p id="transcript-line" class="transcript-line hidden"></p>
+    </div>
+
+    <!-- Optional Quick-Type Input Bar -->
+    <form id="prompt-form" class="prompt-form interactive hidden" autocomplete="off">
+      <input
+        id="prompt-input"
+        type="text"
+        placeholder="Ask Aura anything..."
+        aria-label="Message Aura"
+      />
+      <button type="submit" class="send-btn" title="Send" aria-label="Send message">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12h14M13 5l7 7-7 7" />
+        </svg>
+      </button>
+    </form>
+
+    <!-- Glowing Floating Creature + Subtle Control Dock -->
+    <div id="orb-cluster" class="orb-cluster">
+      <div class="orb-controls interactive" aria-label="Aura controls">
+        <button id="mic-btn" class="icon-btn" title="Talk to Aura (or click Aura)" aria-label="Toggle microphone">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="2" width="6" height="12" rx="3" />
+            <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+          </svg>
+        </button>
+        <button id="screen-btn" class="icon-btn" title="Look at my screen" aria-label="Look at screen">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </button>
+        <button id="type-btn" class="icon-btn" title="Type a message" aria-label="Toggle text input">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2" />
+            <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h10" />
+          </svg>
+        </button>
+        <button id="mute-btn" class="icon-btn" title="Mute / unmute voice reply" aria-label="Toggle voice mute">
+          <svg id="mute-icon-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+          <svg id="mute-icon-off" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <path d="M23 9l-6 6M17 9l6 6" />
+          </svg>
+        </button>
+        <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Open settings">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+        <button id="hide-btn" class="icon-btn" title="Hide to system tray" aria-label="Hide Aura">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M6 12h12" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="orb-hitbox" class="orb-hitbox interactive" role="button" tabindex="0" aria-label="Click to talk to Aura, drag to move">
+        <canvas id="orb-canvas" width="220" height="220"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script src="orb.js"></script>
+  <script src="voice.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,267 @@
+(() => {
+  'use strict';
+
+  const PREFERRED_VOICE_PATTERNS = [
+    /Google US English/i,
+    /Samantha/i,
+    /Aria/i,
+    /Jenny/i,
+    /Natural/i,
+    /Enhanced/i,
+    /Microsoft Zira/i
+  ];
+
+  class VoiceEngine {
+    constructor(callbacks = {}) {
+      this.onInterim = callbacks.onInterim || (() => {});
+      this.onFinal = callbacks.onFinal || (() => {});
+      this.onStateChange = callbacks.onStateChange || (() => {});
+      this.onAudioLevel = callbacks.onAudioLevel || (() => {});
+      this.onError = callbacks.onError || (() => {});
+      this.onVoicesLoaded = callbacks.onVoicesLoaded || (() => {});
+
+      this.recognition = null;
+      this.isListening = false;
+      this.isSpeaking = false;
+      this.muted = false;
+      this.rate = 1.0;
+      this.voiceName = '';
+
+      this.mediaStream = null;
+      this.audioContext = null;
+      this.analyser = null;
+      this.levelRaf = null;
+      this.voices = [];
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      this.sttSupported = Boolean(SpeechRec);
+      this.ttsSupported = Boolean(window.speechSynthesis);
+
+      if (this.ttsSupported) {
+        this.loadVoices();
+        window.speechSynthesis.addEventListener('voiceschanged', () => this.loadVoices());
+      }
+    }
+
+    loadVoices() {
+      if (!this.ttsSupported) return [];
+      this.voices = window.speechSynthesis.getVoices() || [];
+      this.onVoicesLoaded(this.voices);
+      return this.voices;
+    }
+
+    configure({ muted, rate, voiceName }) {
+      if (typeof muted === 'boolean') this.muted = muted;
+      if (typeof rate === 'number' && Number.isFinite(rate)) {
+        this.rate = Math.max(0.7, Math.min(1.5, rate));
+      }
+      if (typeof voiceName === 'string') this.voiceName = voiceName;
+      if (this.muted) {
+        this.stopSpeaking();
+      }
+    }
+
+    pickVoice() {
+      if (!this.voices.length) this.loadVoices();
+      if (this.voiceName) {
+        const chosen = this.voices.find((v) => v.name === this.voiceName);
+        if (chosen) return chosen;
+      }
+      for (const pattern of PREFERRED_VOICE_PATTERNS) {
+        const match = this.voices.find((v) => pattern.test(v.name) && /^en/i.test(v.lang));
+        if (match) return match;
+      }
+      return this.voices.find((v) => /^en/i.test(v.lang)) || this.voices[0] || null;
+    }
+
+    speak(text) {
+      const content = String(text || '').trim();
+      if (!content || this.muted || !this.ttsSupported) {
+        return Promise.resolve();
+      }
+
+      this.stopSpeaking();
+      this.stopListening();
+
+      return new Promise((resolve) => {
+        const utterance = new SpeechSynthesisUtterance(content);
+        const voice = this.pickVoice();
+        if (voice) utterance.voice = voice;
+        utterance.rate = this.rate;
+        utterance.pitch = 1.03;
+
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          this.isSpeaking = false;
+          this.onStateChange('idle');
+          resolve();
+        };
+
+        utterance.onstart = () => {
+          this.isSpeaking = true;
+          this.onStateChange('speaking');
+        };
+        utterance.onend = finish;
+        utterance.onerror = finish;
+
+        try {
+          window.speechSynthesis.speak(utterance);
+          // Safety guard in case Chromium skips onend on long utterances.
+          setTimeout(finish, Math.min(35000, Math.max(5000, content.length * 110)));
+        } catch {
+          finish();
+        }
+      });
+    }
+
+    stopSpeaking() {
+      if (this.ttsSupported) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
+      if (this.isSpeaking) {
+        this.isSpeaking = false;
+        this.onStateChange('idle');
+      }
+    }
+
+    async startMicMeter() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+      try {
+        this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        this.audioContext = new AudioCtx();
+        const source = this.audioContext.createMediaStreamSource(this.mediaStream);
+        this.analyser = this.audioContext.createAnalyser();
+        this.analyser.fftSize = 256;
+        source.connect(this.analyser);
+
+        const data = new Uint8Array(this.analyser.frequencyBinCount);
+        const pump = () => {
+          if (!this.analyser || !this.isListening) return;
+          this.analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const avg = sum / data.length / 110;
+          this.onAudioLevel(Math.min(1, avg));
+          this.levelRaf = requestAnimationFrame(pump);
+        };
+        pump();
+      } catch {
+        // Mic visualizer is optional; recognition error handler notifies user if mic is denied.
+      }
+    }
+
+    stopMicMeter() {
+      if (this.levelRaf) {
+        cancelAnimationFrame(this.levelRaf);
+        this.levelRaf = null;
+      }
+      if (this.mediaStream) {
+        this.mediaStream.getTracks().forEach((t) => t.stop());
+        this.mediaStream = null;
+      }
+      if (this.audioContext) {
+        this.audioContext.close().catch(() => {});
+        this.audioContext = null;
+      }
+      this.analyser = null;
+      this.onAudioLevel(0);
+    }
+
+    startListening() {
+      this.stopSpeaking();
+
+      if (!this.sttSupported) {
+        this.onError('Voice recognition is unavailable here — you can type your message below.');
+        return false;
+      }
+
+      if (this.isListening) return true;
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const recognition = new SpeechRec();
+      recognition.lang = 'en-US';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.maxAlternatives = 1;
+
+      let finalTranscript = '';
+
+      recognition.onstart = () => {
+        this.isListening = true;
+        this.onStateChange('listening');
+        this.onInterim('Listening...');
+        this.startMicMeter();
+      };
+
+      recognition.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalTranscript += piece;
+          } else {
+            interim += piece;
+          }
+        }
+        const preview = (finalTranscript || interim).trim();
+        if (preview) this.onInterim(`"${preview}"`);
+      };
+
+      recognition.onerror = (event) => {
+        const code = event && event.error;
+        if (code === 'no-speech') {
+          this.onError('Did not catch anything. Click me to try again.');
+        } else if (code === 'not-allowed' || code === 'service-not-allowed') {
+          this.onError('Microphone permission blocked. You can allow mic access or type below.');
+        } else if (code === 'network') {
+          this.onError('Speech service needs internet — you can type your request below.');
+        } else if (code !== 'aborted') {
+          this.onError(`Mic error (${code}). You can also type your message below.`);
+        }
+      };
+
+      recognition.onend = () => {
+        this.isListening = false;
+        this.stopMicMeter();
+        const cleaned = finalTranscript.trim();
+        if (cleaned) {
+          this.onFinal(cleaned);
+        } else {
+          this.onStateChange('idle');
+        }
+      };
+
+      this.recognition = recognition;
+      try {
+        recognition.start();
+        return true;
+      } catch {
+        this.isListening = false;
+        this.onError('Could not start microphone. Type below instead.');
+        return false;
+      }
+    }
+
+    stopListening() {
+      if (this.recognition && this.isListening) {
+        try {
+          this.recognition.stop();
+        } catch {
+          // ignore
+        }
+      }
+      this.isListening = false;
+      this.stopMicMeter();
+    }
+  }
+
+  window.VoiceEngine = VoiceEngine;
+})();

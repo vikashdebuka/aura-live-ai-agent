@@ -1,0 +1,507 @@
+'use strict';
+
+const DEFAULT_MODEL = 'gemini-2.5-flash';
+const MAX_HISTORY_TURNS = 12;
+const MAX_TOOL_ROUNDS = 10;
+
+const PERSONALITY_PROMPTS = {
+  buddy: 'Personality: Playful, warm, curious floating desktop creature buddy. Concise (1 to 3 short spoken sentences), encouraging, never spammy.',
+  jarvis: 'Personality: Calm, razor-sharp Jarvis AI engineer. Composed, ultra-concise (1 to 2 crisp spoken sentences), direct and efficient.',
+  coach: 'Personality: Motivating Focus Coach & coding mentor. Energetic, celebrates completed tasks and Pomodoros, action-oriented.'
+};
+
+const JOKES = [
+  'Why do programmers prefer dark mode? Because light attracts bugs.',
+  'I asked my computer for a break, and it said, sorry, I only do bytes.',
+  'Why did the little desktop sprite cross the screen? To wave at the other window.',
+  'There are 10 types of people in the world: those who understand binary, and those who do not.'
+];
+
+function parseTimerRequest(text) {
+  if (/\bpomodoro\b/i.test(text)) {
+    return { durationMs: 25 * 60 * 1000, durationSeconds: 1500, label: '25-minute Pomodoro', kind: 'pomodoro' };
+  }
+  const match = text.match(/\b(?:set|start|create)\s+(?:a\s+)?(?:(focus|break|reminder|timer)\s+)?(?:for\s+)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b/i);
+  if (!match) return null;
+  const amount = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 7200) return null;
+  const unit = match[3].toLowerCase();
+  const mult = unit.startsWith('h') ? 3600 : unit.startsWith('m') ? 60 : 1;
+  const durationSeconds = Math.min(7200, amount * mult);
+  const unitWord = mult === 3600 ? 'hour' : mult === 60 ? 'minute' : 'second';
+  const label = `${amount} ${unitWord}${amount === 1 ? '' : 's'}`;
+  const kind = match[1] ? (match[1].toLowerCase() === 'focus' ? 'pomodoro' : match[1].toLowerCase()) : 'timer';
+  return { durationMs: durationSeconds * 1000, durationSeconds, label, kind };
+}
+
+function trySafeArithmetic(text) {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/what(?:'s| is)\s+/i, '')
+    .replace(/calculate\s+/i, '')
+    .replace(/times|multiplied by|x|×/g, '*')
+    .replace(/divided by|over/g, '/')
+    .replace(/plus/g, '+')
+    .replace(/minus/g, '-')
+    .replace(/[?=]/g, '')
+    .trim();
+
+  if (!/^[\d\s+\-*/().]+$/.test(cleaned) || !/[+\-*/]/.test(cleaned)) {
+    return null;
+  }
+
+  try {
+    const result = Function(`"use strict"; return (${cleaned});`)();
+    if (typeof result === 'number' && Number.isFinite(result)) {
+      const formatted = Number.isInteger(result) ? String(result) : result.toFixed(4).replace(/\.?0+$/, '');
+      return `${cleaned} equals ${formatted}.`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+class AgentBrain {
+  constructor(options = {}) {
+    this.apiKey = options.apiKey || '';
+    this.model = options.model || DEFAULT_MODEL;
+    this.personality = PERSONALITY_PROMPTS[options.personality] ? options.personality : 'buddy';
+    this.fetchImpl = options.fetchImpl || globalThis.fetch;
+    this.skills = options.skills || null;
+    this.memory = options.memory || null;
+    this.getWorkspaceDir = options.getWorkspaceDir || (() => '');
+    this.onStep = options.onStep || (() => {});
+    this.history = [];
+    this.jokeIndex = 0;
+  }
+
+  configure({ apiKey, model, personality }) {
+    if (typeof apiKey === 'string') this.apiKey = apiKey.trim();
+    if (typeof model === 'string' && model.trim()) this.model = model.trim();
+    if (typeof personality === 'string' && PERSONALITY_PROMPTS[personality]) this.personality = personality;
+  }
+
+  getActiveApiKey() {
+    return this.apiKey || (process.env.GEMINI_API_KEY ? process.env.GEMINI_API_KEY.trim() : '');
+  }
+
+  buildSystemInstruction() {
+    const ws = this.getWorkspaceDir();
+    const parts = [
+      'You are Aura, a powerful autonomous AI coding & desktop agent embodied as a glowing sky-spirit creature floating directly on the user\'s screen with no app background.',
+      PERSONALITY_PROMPTS[this.personality] || PERSONALITY_PROMPTS.buddy,
+      'You can perform full software-engineering work like inspecting directories (list_directory), searching code (search_code), reading line-numbered files (read_file), creating files (write_file), making targeted patches (edit_file), proposing terminal commands (run_terminal_command), and fetching documentation URLs (web_fetch_url).',
+      'You also have full desktop companion skills: open apps/URLs, control media/volume, take screenshots (look_at_screen), search local files, web search, timers/reminders/Pomodoros, clipboard read/write, long-term memory, and switching personality modes.',
+      ws ? `Active workspace directory: ${ws}` : 'No workspace folder is currently selected; ask the user to pick one in Settings before editing project files.',
+      'Be methodical: inspect files before editing, verify after changes, and keep spoken answers crisp and free of markdown clutter unless code is requested.'
+    ];
+    if (this.memory) {
+      const memSummary = this.memory.buildSummaryPrompt();
+      if (memSummary) parts.push(`Long-term memory context: ${memSummary}`);
+    }
+    return parts.join(' ');
+  }
+
+  reset() {
+    this.history = [];
+  }
+
+  trimHistory() {
+    const maxMessages = MAX_HISTORY_TURNS * 2;
+    if (this.history.length > maxMessages) {
+      this.history = this.history.slice(this.history.length - maxMessages);
+    }
+  }
+
+  recordTurn(userText, modelText) {
+    this.history.push({ role: 'user', parts: [{ text: userText }] });
+    this.history.push({ role: 'model', parts: [{ text: modelText }] });
+    this.trimHistory();
+  }
+
+  async respond(userText) {
+    const prompt = String(userText || '').trim();
+    if (!prompt) {
+      return {
+        text: 'I am right here. What would you like me to do?',
+        source: 'local',
+        skill: null,
+        steps: [],
+        action: null,
+        actions: [],
+        model: this.model,
+        personality: this.personality
+      };
+    }
+
+    const apiKey = this.getActiveApiKey();
+    if (!apiKey) {
+      return this.respondDemo(prompt);
+    }
+
+    try {
+      return await this.callGeminiWithTools(prompt, apiKey);
+    } catch (error) {
+      const message = error && error.message ? error.message : 'Unable to reach Gemini right now.';
+      return {
+        text: `${message} Switching to demo response so you can keep testing.`,
+        source: 'error',
+        skill: null,
+        steps: [],
+        action: null,
+        actions: [],
+        model: this.model,
+        personality: this.personality,
+        error: message
+      };
+    }
+  }
+
+  async callGeminiRaw(contents, apiKey, includeTools = true) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const body = {
+      systemInstruction: {
+        parts: [{ text: this.buildSystemInstruction() }]
+      },
+      contents,
+      generationConfig: {
+        temperature: this.personality === 'jarvis' ? 0.25 : 0.65,
+        maxOutputTokens: 1024
+      }
+    };
+
+    if (includeTools && this.skills && Array.isArray(this.skills.declarations) && this.skills.declarations.length) {
+      body.tools = [{ functionDeclarations: this.skills.declarations }];
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await this.fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const apiMessage = payload && payload.error && payload.error.message
+          ? payload.error.message
+          : `Gemini returned HTTP ${response.status}.`;
+        throw new Error(apiMessage);
+      }
+      return payload;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Gemini took too long to respond.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async callGeminiWithTools(prompt, apiKey) {
+    const contents = [...this.history, { role: 'user', parts: [{ text: prompt }] }];
+    const actions = [];
+    const steps = [];
+    let lastSkill = null;
+    let finalText = '';
+
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      const payload = await this.callGeminiRaw(contents, apiKey, Boolean(this.skills));
+      const candidate = payload && payload.candidates && payload.candidates[0];
+      const parts = (candidate && candidate.content && candidate.content.parts) || [];
+
+      const functionCalls = parts.filter((p) => p && p.functionCall && p.functionCall.name);
+      if (!functionCalls.length || !this.skills) {
+        finalText = parts
+          .map((p) => (p && typeof p.text === 'string' ? p.text : ''))
+          .join(' ')
+          .replace(/[*_`#]+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        break;
+      }
+
+      contents.push({ role: 'model', parts });
+      const responseParts = [];
+      const imageParts = [];
+      let pausedForApproval = false;
+
+      for (const callPart of functionCalls) {
+        const { name, args } = callPart.functionCall;
+        const exec = await this.skills.execute(name, args || {});
+        if (exec.skill) lastSkill = exec.skill;
+        if (exec.step) {
+          steps.push(exec.step);
+          this.onStep(exec.step);
+        }
+        if (exec.action) {
+          actions.push(exec.action);
+          if (exec.action.type === 'personality') this.personality = exec.action.mode;
+          if (exec.action.type === 'approval_required') pausedForApproval = true;
+        }
+        responseParts.push({
+          functionResponse: {
+            name,
+            response: exec.result || { ok: true }
+          }
+        });
+        if (exec.imageBase64) {
+          imageParts.push({
+            inlineData: {
+              mimeType: exec.mimeType || 'image/png',
+              data: exec.imageBase64
+            }
+          });
+        }
+      }
+
+      contents.push({ role: 'user', parts: [...responseParts, ...imageParts] });
+
+      // Pause cleanly when waiting for explicit user approval on a write or shell action.
+      if (pausedForApproval) {
+        const pending = actions.find((a) => a.type === 'approval_required');
+        finalText = pending && pending.kind === 'file_write'
+          ? `Ready to update ${pending.displayPath}. Please approve or cancel above.`
+          : 'Please approve or cancel the command card above before I run it.';
+        break;
+      }
+    }
+
+    if (!finalText) {
+      if (actions.some((a) => a.type === 'approval_required')) {
+        finalText = 'Please approve or cancel the pending action above.';
+      } else if (actions.some((a) => a.type === 'timer')) {
+        finalText = 'Timer started on your screen!';
+      } else {
+        throw new Error('Gemini returned an empty response.');
+      }
+    }
+
+    this.recordTurn(prompt, finalText);
+    return {
+      text: finalText,
+      source: 'gemini',
+      skill: lastSkill,
+      steps,
+      action: actions[actions.length - 1] || null,
+      actions,
+      model: this.model,
+      personality: this.personality
+    };
+  }
+
+  async respondDemo(prompt) {
+    const lower = prompt.toLowerCase();
+    const actions = [];
+    const steps = [];
+    let skill = null;
+    let text = '';
+
+    // 1. Coding Agent Demo Commands (work inside active workspace even without API key!)
+    if (/^(?:list|show)\s+(?:workspace|project|directory|folder|files?)$/i.test(prompt.trim()) && this.skills) {
+      skill = 'Workspace';
+      const res = await this.skills.execute('list_directory', { maxDepth: 2 });
+      if (res.step) steps.push(res.step);
+      text = res.result.ok
+        ? `Your workspace has ${res.result.count} items: ${res.result.entries.slice(0, 8).join(', ')}.`
+        : res.result.error;
+    } else if (/^search\s+code\s+(?:for\s+)?(.+)/i.test(prompt) && this.skills) {
+      const q = prompt.match(/^search\s+code\s+(?:for\s+)?(.+)/i)[1].trim();
+      skill = 'Code Search';
+      const res = await this.skills.execute('search_code', { query: q });
+      if (res.step) steps.push(res.step);
+      text = res.result.ok && res.result.count > 0
+        ? `Found ${res.result.count} code match(es): ${res.result.matches.slice(0, 3).map((m) => `${m.file}:${m.line}`).join(', ')}.`
+        : (res.result.error || `No code matches for "${q}".`);
+    } else if (/^read\s+(?:file\s+)?([^\s]+)$/i.test(prompt) && this.skills && !/\bscreen\b/i.test(lower)) {
+      const fp = prompt.match(/^read\s+(?:file\s+)?([^\s]+)$/i)[1].trim();
+      skill = 'Read File';
+      const res = await this.skills.execute('read_file', { filePath: fp, startLine: 1, endLine: 25 });
+      if (res.step) steps.push(res.step);
+      text = res.result.ok
+        ? `Read ${res.result.totalLines} lines of ${fp}. First lines loaded — add your Gemini API key for full AI analysis & edits!`
+        : res.result.error;
+    }
+    // 2. Personality switching
+    else if (/\b(?:switch|change|set)\s+(?:to\s+)?(buddy|playful|jarvis|calm|coach|focus)\s*(?:mode|personality)?\b/.test(lower)) {
+      const raw = lower.match(/\b(?:switch|change|set)\s+(?:to\s+)?(buddy|playful|jarvis|calm|coach|focus)\s*(?:mode|personality)?\b/)[1];
+      const next = raw === 'playful' ? 'buddy' : raw === 'calm' ? 'jarvis' : raw === 'focus' ? 'coach' : raw;
+      this.personality = next;
+      skill = 'Personality';
+      actions.push({ type: 'personality', mode: next });
+      if (this.skills) await this.skills.execute('switch_personality', { mode: next });
+      text = next === 'jarvis'
+        ? 'Jarvis mode engaged. Standing by for engineering directives.'
+        : next === 'coach'
+          ? 'Focus Coach mode ready! Let us crush your next coding sprint.'
+          : 'Playful buddy mode is back! Ready when you are.';
+    }
+    // 3. Timer / Pomodoro / Reminder
+    else if (parseTimerRequest(prompt)) {
+      const t = parseTimerRequest(prompt);
+      skill = t.kind === 'pomodoro' || t.kind === 'break' ? 'Focus Coach' : 'Timer';
+      actions.push({ type: 'timer', durationMs: t.durationMs, label: t.label, kind: t.kind });
+      if (this.memory && t.kind === 'reminder') {
+        this.memory.addReminder(t.label, new Date(Date.now() + t.durationMs).toISOString());
+      }
+      steps.push(`Started ${t.label}`);
+      text = this.personality === 'jarvis'
+        ? `${t.label} countdown initiated.`
+        : `Got it! Starting your ${t.label} right here on screen.`;
+    }
+    // 4. Long-term memory
+    else if (/^remember\b/i.test(prompt) || /\bmy name is\s+/i.test(prompt)) {
+      const fact = prompt.replace(/^remember\s+(?:that\s+)?/i, '').trim();
+      skill = 'Memory';
+      if (this.skills) {
+        const res = await this.skills.execute('remember_fact', { text: fact });
+        if (res.step) steps.push(res.step);
+        text = res.result.userName && /\bmy name is\b/i.test(prompt)
+          ? `Nice to meet you, ${res.result.userName}! I will remember that.`
+          : `Saved to my memory: "${fact}".`;
+      } else {
+        text = `I will keep "${fact}" in mind.`;
+      }
+    } else if (/\bwhat do you remember\b|\bmy notes\b|\brecall\b|\bwhat(?:'s| is) my name\b/.test(lower)) {
+      skill = 'Memory';
+      if (this.skills) {
+        const res = await this.skills.execute('recall_memory', {});
+        const d = res.result;
+        if (/\bmy name\b/.test(lower) && d.userName) text = `Your name is ${d.userName}!`;
+        else if (d.notes && d.notes.length) text = `Here is what I remember: ${d.notes.slice(-3).map((n) => n.text).join('; ')}.`;
+        else text = 'My memory notebook is empty right now. Say "remember" followed by a note anytime!';
+      } else text = 'My memory is ready whenever you want to save a note.';
+    } else if (/^forget\b/i.test(prompt)) {
+      skill = 'Memory';
+      const q = prompt.replace(/^forget\s+(?:about\s+)?/i, '').trim();
+      if (this.skills) {
+        const res = await this.skills.execute('forget_fact', { query: q });
+        text = res.result.removed > 0 ? `Forgot ${res.result.removed} matching note(s).` : `No saved note matched "${q}".`;
+      } else text = 'Okay, cleared from my mind.';
+    }
+    // 5. Open app or URL
+    else if (/^(?:open|launch|go to)\s+(.+)/i.test(prompt)) {
+      const target = prompt.match(/^(?:open|launch|go to)\s+(.+)/i)[1].replace(/[.!?]+$/, '').trim();
+      skill = 'App Launcher';
+      if (this.skills) {
+        const res = await this.skills.execute('open_app_or_url', { target });
+        if (res.action) actions.push(res.action);
+        if (res.step) steps.push(res.step);
+        text = res.result.ok ? `Opening ${target} for you.` : res.result.error;
+      } else text = `Opening ${target} for you.`;
+    }
+    // 6. Media / Volume control
+    else if (/\b(mute|unmute|volume up|volume down|louder|quieter|play pause|pause music|play music)\b/.test(lower)) {
+      skill = 'Media Control';
+      const action = lower.includes('unmute') ? 'unmute'
+        : lower.includes('mute') ? 'mute'
+          : (lower.includes('volume up') || lower.includes('louder')) ? 'volume_up'
+            : (lower.includes('volume down') || lower.includes('quieter')) ? 'volume_down'
+              : 'play_pause';
+      if (this.skills) {
+        const res = await this.skills.execute('control_media_volume', { action });
+        if (res.action) actions.push(res.action);
+        text = res.result.ok ? `Done — ${action.replace('_', ' ')}.` : res.result.error;
+      } else text = `Media control (${action.replace('_', ' ')}) ready.`;
+    }
+    // 7. Clipboard
+    else if (/\bclipboard\b|\bwhat did i copy\b|\bcopied text\b/.test(lower)) {
+      skill = 'Clipboard';
+      if (this.skills) {
+        const res = await this.skills.execute('read_clipboard', {});
+        text = res.result.empty
+          ? 'Your clipboard is empty right now.'
+          : `Clipboard: "${res.result.text.slice(0, 140)}". Add your Gemini key for instant rewrites, translations, or summaries!`;
+      } else text = 'Copy any text and ask me to summarize, rewrite, or translate it.';
+    }
+    // 8. Screen vision
+    else if (/\b(look at|see|read)\s+(?:my\s+)?screen\b|\bscreenshot\b/.test(lower)) {
+      skill = 'Screen Vision';
+      if (this.skills) {
+        const res = await this.skills.execute('look_at_screen', {});
+        if (res.action) actions.push(res.action);
+        if (res.step) steps.push(res.step);
+        text = res.result.ok
+          ? `Captured your screen (${res.result.width}x${res.result.height})! Add your Gemini API key in Settings so I can analyze it.`
+          : res.result.error;
+      } else text = 'Add your Gemini API key so I can capture and explain your screen live.';
+    }
+    // 9. Local file search
+    else if (/\b(?:find|search)\s+(?:my\s+)?files?\s+(?:for\s+|named\s+)?(.+)/i.test(prompt)) {
+      const q = prompt.match(/\b(?:find|search)\s+(?:my\s+)?files?\s+(?:for\s+|named\s+)?(.+)/i)[1].replace(/[.!?]+$/, '').trim();
+      skill = 'Local Files';
+      if (this.skills) {
+        const res = await this.skills.execute('search_local_files', { query: q });
+        if (res.step) steps.push(res.step);
+        text = res.result.count > 0
+          ? `Found ${res.result.count} match(es): ${res.result.matches.slice(0, 3).map((m) => m.name).join(', ')}.`
+          : `No files matching "${q}" found.`;
+      } else text = `Searching local files for "${q}".`;
+    }
+    // 10. Terminal command approval
+    else if (/^run\s+(?:command\s+)?(.+)/i.test(prompt)) {
+      const command = prompt.match(/^run\s+(?:command\s+)?(.+)/i)[1].trim();
+      skill = 'Terminal';
+      steps.push(`Awaiting approval: ${command}`);
+      actions.push({ type: 'approval_required', kind: 'shell', command, reason: 'Requested by you — confirm before running.', cwd: this.getWorkspaceDir() || '' });
+      text = 'I prepared this command. Click Approve if you want me to run it.';
+    }
+    // 11. Web search
+    else if (/^(?:search|look up|google)\s+(.+)/i.test(prompt)) {
+      const q = prompt.match(/^(?:search|look up|google)\s+(.+)/i)[1].replace(/[.!?]+$/, '').trim();
+      skill = 'Web Search';
+      if (this.skills) {
+        const res = await this.skills.execute('web_search', { query: q });
+        if (res.step) steps.push(res.step);
+        text = res.result.ok ? res.result.summary : `Web search failed: ${res.result.error}`;
+      } else text = `Looking up "${q}".`;
+    }
+    // 12. Everyday conversation
+    else if (/^(hi|hello|hey|yo|good morning|good afternoon|good evening)\b/.test(lower)) {
+      const name = this.memory && this.memory.data.userName ? `, ${this.memory.data.userName}` : '';
+      text = this.personality === 'jarvis'
+        ? `Online${name}. All coding and desktop skills standing by.`
+        : `Hey${name}! I am Aura — your autonomous coding and desktop creature. Pick a workspace folder in Settings, add your Gemini key, and ask me to build, debug, or control anything!`;
+    } else if (/\btime\b/.test(lower)) {
+      text = `It is ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} right now.`;
+    } else if (/\b(date|day is it|today)\b/.test(lower)) {
+      text = `Today is ${new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}.`;
+    } else if (/\bjoke\b|\bfunny\b/.test(lower)) {
+      text = JOKES[this.jokeIndex % JOKES.length];
+      this.jokeIndex += 1;
+    } else if (/\bwhat can you do\b|\bhelp\b|\bskills\b/.test(lower)) {
+      skill = 'Skills';
+      text = 'I inspect directories, search code, read/write/patch files, run approved terminal commands, fetch docs, see your screen, open apps, control volume, read your clipboard, remember notes, search the web, and run timers or Pomodoros!';
+    } else if (/\b(thank you|thanks)\b/.test(lower)) {
+      text = this.personality === 'jarvis' ? 'At your service.' : 'Anytime! Floating right here whenever you need me.';
+    } else {
+      const mathReply = trySafeArithmetic(prompt);
+      text = mathReply || `I heard "${prompt}". Add your Gemini API key in Settings to unlock full autonomous multi-step coding and answers.`;
+    }
+
+    this.recordTurn(prompt, text);
+    return {
+      text,
+      source: 'demo',
+      skill,
+      steps,
+      action: actions[actions.length - 1] || null,
+      actions,
+      model: this.model,
+      personality: this.personality
+    };
+  }
+}
+
+module.exports = {
+  AgentBrain,
+  DEFAULT_MODEL,
+  MAX_TOOL_ROUNDS,
+  PERSONALITY_PROMPTS,
+  parseTimerRequest,
+  trySafeArithmetic
+};
