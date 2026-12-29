@@ -110,6 +110,38 @@
           <button id="clear-notes-btn" class="text-danger-btn" type="button">Clear Memory</button>
         </div>
 
+        <div class="ethics-badge">
+          🛡 Core Ethics Shield: <strong>Locked ON</strong> (never illegal or unethical)
+        </div>
+
+        <label class="toggle-row">
+          <span>Auto-learn from the web</span>
+          <input id="auto-learn-toggle" type="checkbox" checked />
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            Web Learning Topics
+            <button id="learn-now-btn" class="inline-link-btn" type="button">Learn Now</button>
+          </span>
+          <input
+            id="brain-topics-input"
+            type="text"
+            placeholder="AI tools, JavaScript, Electron..."
+            autocomplete="off"
+          />
+        </label>
+
+        <div class="memory-summary">
+          <span id="brain-stats">Brain: 0 lessons • 0 web • 0 blocked</span>
+          <button id="reset-brain-btn" class="text-danger-btn" type="button">Reset Brain</button>
+        </div>
+
+        <label class="toggle-row">
+          <span>Auto-check app updates</span>
+          <input id="auto-update-toggle" type="checkbox" checked />
+        </label>
+
         <div class="memory-summary">
           <span id="usage-stats">Tokens: 0 (0 calls)</span>
           <button id="check-update-btn" class="inline-link-btn" type="button">Check Updates</button>
@@ -152,6 +184,11 @@
       </div>
       <p id="bubble-text" class="bubble-text">Hi! I'm Aura. What would you like me to do?</p>
       <div id="step-log" class="step-log hidden"></div>
+      <div id="feedback-row" class="feedback-row hidden">
+        <span class="fb-hint">Teach my brain:</span>
+        <button id="fb-up" class="fb-btn" type="button" title="Helpful — reinforce this approach">👍</button>
+        <button id="fb-down" class="fb-btn" type="button" title="Improve — teach me a correction">👎</button>
+      </div>
       <p id="transcript-line" class="transcript-line hidden"></p>
     </div>
 

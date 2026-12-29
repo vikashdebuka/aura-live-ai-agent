@@ -787,6 +787,16 @@ function createSkillExecutor(adapters = {}) {
         const command = String(args.command || '').trim();
         const reason = String(args.reason || 'Run requested command').trim();
         if (!command) return { result: { ok: false, error: 'No command provided.' }, skill: 'Terminal', action: null };
+        const cmdEthics = evaluateCommand(command);
+        if (!cmdEthics.allowed) {
+          if (livingBrain) livingBrain.recordEthicsBlock();
+          return {
+            result: { ok: false, blocked: true, error: cmdEthics.reason },
+            skill: 'Core Ethics',
+            step: `Blocked unsafe command (${cmdEthics.category})`,
+            action: null
+          };
+        }
         return {
           result: { ok: true, status: 'awaiting_user_approval', command, reason, cwd: workspaceDir || os.homedir() },
           skill: 'Terminal',

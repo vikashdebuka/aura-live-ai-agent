@@ -57,6 +57,12 @@
     autoGreetToggle: document.getElementById('auto-greet-toggle'),
     clickThroughToggle: document.getElementById('click-through-toggle'),
     memoryStats: document.getElementById('memory-stats'),
+    autoLearnToggle: document.getElementById('auto-learn-toggle'),
+    brainTopicsInput: document.getElementById('brain-topics-input'),
+    learnNowBtn: document.getElementById('learn-now-btn'),
+    brainStats: document.getElementById('brain-stats'),
+    resetBrainBtn: document.getElementById('reset-brain-btn'),
+    autoUpdateToggle: document.getElementById('auto-update-toggle'),
     usageStats: document.getElementById('usage-stats'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
     clearNotesBtn: document.getElementById('clear-notes-btn'),
@@ -64,6 +70,9 @@
     saveSettingsBtn: document.getElementById('save-settings-btn'),
     teamPill: document.getElementById('team-pill'),
     stepLog: document.getElementById('step-log'),
+    feedbackRow: document.getElementById('feedback-row'),
+    fbUp: document.getElementById('fb-up'),
+    fbDown: document.getElementById('fb-down'),
     timerChip: document.getElementById('timer-chip'),
     timerKind: document.getElementById('timer-kind'),
     timerLabel: document.getElementById('timer-label'),
@@ -88,6 +97,7 @@
   let timerKind = 'timer';
   let pendingApproval = null;
   let idleNapTimeout = null;
+  let lastUserPrompt = '';
 
   function scheduleIdleNap() {
     clearTimeout(idleNapTimeout);
@@ -298,8 +308,14 @@
     dom.rateSlider.value = String(currentConfig.voiceRate || 1.0);
     dom.rateReadout.textContent = `${(Number(currentConfig.voiceRate) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x`;
     dom.wakeWordToggle.checked = Boolean(currentConfig.wakeWordEnabled);
+    dom.autoLearnToggle.checked = currentConfig.autoLearnWeb !== false;
+    dom.autoUpdateToggle.checked = currentConfig.autoCheckUpdates !== false;
     dom.autoGreetToggle.checked = currentConfig.autoGreet !== false;
     dom.clickThroughToggle.checked = currentConfig.clickThrough !== false;
+
+    if (currentConfig.brainStats) {
+      renderBrainStats(currentConfig.brainStats);
+    }
 
     if (currentConfig.usage) {
       dom.usageStats.textContent = `Tokens: ${currentConfig.usage.totalTokens || 0} (${currentConfig.usage.calls || 0} calls)`;
@@ -330,13 +346,23 @@
     }
   }
 
+  function renderBrainStats(st) {
+    if (!st) return;
+    dom.brainStats.textContent = `Brain: ${st.lessonCount || 0} lessons • ${st.knowledgeCount || 0} web • ${st.ethicsBlocks || 0} blocked`;
+    if (Array.isArray(st.topicsToTrack) && document.activeElement !== dom.brainTopicsInput) {
+      dom.brainTopicsInput.value = st.topicsToTrack.join(', ');
+    }
+  }
+
   async function handleUserPrompt(text) {
     const cleaned = String(text || '').trim();
     if (!cleaned || isBusy) return;
 
+    lastUserPrompt = cleaned;
     wakeFromNap();
     isBusy = true;
     clearSteps();
+    dom.feedbackRow.classList.add('hidden');
     voice.stopListening();
     voice.stopSpeaking();
     setVisualState('thinking');
@@ -367,9 +393,13 @@
 
       isBusy = false;
       const responseText = (reply && reply.text) || 'Ready for your next command!';
-      setVisualState(reply && reply.source === 'error' ? 'error' : 'speaking');
+      setVisualState(reply && (reply.source === 'error' || reply.source === 'ethics') ? 'error' : 'speaking');
       showBubble(responseText, `You: "${cleaned}"`, (reply && reply.skill) || '');
+      if (reply && reply.source !== 'ethics' && reply.source !== 'error') {
+        dom.feedbackRow.classList.remove('hidden');
+      }
       refreshMemoryStats();
+      if (api.getBrainStats) api.getBrainStats().then(renderBrainStats).catch(() => {});
       await voice.speak(responseText);
       if (!voice.isListening && !isBusy) {
         setVisualState('idle');
@@ -552,11 +582,52 @@
     dom.rateReadout.textContent = `${val.toFixed(2).replace(/\.00$/, '.0')}x`;
   });
 
+  dom.fbUp.addEventListener('click', async () => {
+    dom.feedbackRow.classList.add('hidden');
+    const res = await api.sendFeedback({ prompt: lastUserPrompt, rating: 'up' });
+    showBubble(res.message || 'Reinforced in my brain!', '', 'Self-Learning');
+    orb.spawnPulse(0.7);
+  });
+
+  dom.fbDown.addEventListener('click', async () => {
+    dom.feedbackRow.classList.add('hidden');
+    dom.promptForm.classList.remove('hidden');
+    dom.promptInput.placeholder = 'Tell me how to improve next time (starts with "Actually...")';
+    dom.promptInput.focus();
+    await api.sendFeedback({ prompt: lastUserPrompt, rating: 'down' });
+  });
+
+  dom.learnNowBtn.addEventListener('click', async () => {
+    dom.learnNowBtn.textContent = 'Learning...';
+    await api.setBrainTopics(dom.brainTopicsInput.value);
+    const res = await api.learnFromWebNow();
+    dom.learnNowBtn.textContent = 'Learn Now';
+    if (res && res.stats) renderBrainStats(res.stats);
+    const count = res && Array.isArray(res.updatedTopics) ? res.updatedTopics.length : 0;
+    showBubble(
+      count > 0
+        ? `Updated my brain from the web on: ${res.updatedTopics.join(', ')}!`
+        : 'Checked the web — no new summaries right now.',
+      '',
+      'Web Learning'
+    );
+    orb.spawnPulse(0.75);
+  });
+
+  dom.resetBrainBtn.addEventListener('click', async () => {
+    const saved = await api.resetBrain();
+    applyConfigToUi(saved);
+    showBubble('Living brain reset (Core Ethics remain locked ON).', '', 'Brain');
+  });
+
   dom.saveSettingsBtn.addEventListener('click', async () => {
+    if (api.setBrainTopics) await api.setBrainTopics(dom.brainTopicsInput.value);
     const saved = await api.saveConfig({
       personality: dom.personalitySelect.value,
       autoEditWorkspace: dom.autoEditToggle.checked,
       wakeWordEnabled: dom.wakeWordToggle.checked,
+      autoLearnWeb: dom.autoLearnToggle.checked,
+      autoCheckUpdates: dom.autoUpdateToggle.checked,
       apiKey: dom.apiKeyInput.value.trim(),
       model: dom.modelSelect.value,
       workerModel: dom.workerModelSelect.value,
@@ -569,10 +640,14 @@
     toggleSettings(false);
     showBubble(
       saved.hasApiKey
-        ? `Saved v${saved.version || '2.0'}! Gemini Live + Creature Team active in ${saved.personality} mode.`
-        : `Saved in Demo Mode (${saved.personality}). Say "hire a researcher and coder" to see my team!`
+        ? `Saved v${saved.version || '3.0'}! Living Brain + Core Ethics + Creature Team active.`
+        : `Saved v${saved.version || '3.0'} in Demo Mode. Core Ethics Shield is locked ON.`
     );
   });
+
+  if (api.onBrainUpdated) {
+    api.onBrainUpdated(renderBrainStats);
+  }
 
   dom.clearMemoryBtn.addEventListener('click', async () => {
     await api.resetAgent();

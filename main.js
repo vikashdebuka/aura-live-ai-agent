@@ -22,6 +22,8 @@ const {
 const pkg = require('./package.json');
 const { AgentBrain, DEFAULT_MODEL } = require('./src/agent-brain');
 const { CheckpointStore } = require('./src/checkpoints');
+const { evaluateCommand } = require('./src/ethics-guard');
+const { LivingBrain } = require('./src/living-brain');
 const { MemoryStore } = require('./src/memory-store');
 const { createSkillExecutor } = require('./src/skills');
 const { TeamManager } = require('./src/team-manager');
@@ -33,6 +35,7 @@ const OVERLAY_HEIGHT = 575;
 const HELPER_WIDTH = 212;
 const HELPER_HEIGHT = 232;
 const DEFAULT_HOTKEY = 'CommandOrControl+Shift+A';
+const WEB_LEARN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const DEFAULT_CONFIG = {
   apiKey: '',
@@ -42,6 +45,8 @@ const DEFAULT_CONFIG = {
   workspaceDir: '',
   autoEditWorkspace: false,
   wakeWordEnabled: false,
+  autoLearnWeb: true,
+  autoCheckUpdates: true,
   autoGreet: true,
   voiceMuted: false,
   voiceRate: 1.0,
@@ -57,10 +62,12 @@ let tray = null;
 let config = { ...DEFAULT_CONFIG };
 let isQuitting = false;
 let memory = null;
+let livingBrain = null;
 let checkpoints = null;
 let teamManager = null;
 let skills = null;
 let brain = null;
+let webLearnTimer = null;
 const helperWindows = new Map();
 
 function getConfigPath() {
@@ -184,9 +191,25 @@ function capturePrimaryDisplay() {
     });
 }
 
+function getBrainPath() {
+  return path.join(app.getPath('userData'), 'brain.json');
+}
+
+function scheduleWebLearning() {
+  clearInterval(webLearnTimer);
+  if (!config.autoLearnWeb || !livingBrain) return;
+  webLearnTimer = setInterval(async () => {
+    const sync = await livingBrain.syncTrackedTopics();
+    if (sync && sync.updatedTopics && sync.updatedTopics.length) {
+      sendToRenderer('aura:brain-updated', livingBrain.getStats());
+    }
+  }, WEB_LEARN_INTERVAL_MS);
+}
+
 function createScopedSkills({ ownerId, ownerName, allowedTools }) {
   return createSkillExecutor({
     memory,
+    livingBrain,
     checkpoints,
     teamManager,
     ownerId,
@@ -208,6 +231,7 @@ function createScopedSkills({ ownerId, ownerName, allowedTools }) {
 
 function initAgentServices() {
   memory = new MemoryStore(getMemoryPath());
+  livingBrain = new LivingBrain(getBrainPath());
   checkpoints = new CheckpointStore();
   teamManager = new TeamManager({
     getWorkerModel: () => config.workerModel || 'gemini-2.0-flash',
@@ -222,6 +246,7 @@ function initAgentServices() {
         model: config.workerModel || 'gemini-2.0-flash',
         skills: workerSkills,
         memory,
+        livingBrain,
         agentName: worker.name,
         isWorker: true,
         getWorkspaceDir: () => config.workspaceDir || '',
@@ -263,12 +288,14 @@ function initAgentServices() {
     personality: config.personality,
     skills,
     memory,
+    livingBrain,
     agentName: 'Aura',
     isWorker: false,
     getWorkspaceDir: () => config.workspaceDir || '',
     onStep: (step) => sendToRenderer('aura:step', { step }),
     onUsage: (u, author) => teamManager.recordUsage(u, author)
   });
+  scheduleWebLearning();
 }
 
 function getTeamSnapshot() {
@@ -309,6 +336,7 @@ function saveConfig(partial = {}) {
     mainWindow.setAlwaysOnTop(Boolean(config.alwaysOnTop), 'screen-saver');
     if (!config.clickThrough) mainWindow.setIgnoreMouseEvents(false);
   }
+  scheduleWebLearning();
   updateTrayMenu();
   return getPublicConfig();
 }
@@ -326,6 +354,8 @@ function getPublicConfig() {
     workspaceDir: config.workspaceDir || '',
     autoEditWorkspace: Boolean(config.autoEditWorkspace),
     wakeWordEnabled: Boolean(config.wakeWordEnabled),
+    autoLearnWeb: config.autoLearnWeb !== false,
+    autoCheckUpdates: config.autoCheckUpdates !== false,
     autoGreet: config.autoGreet,
     voiceMuted: config.voiceMuted,
     voiceRate: config.voiceRate,
@@ -335,6 +365,7 @@ function getPublicConfig() {
     pomodoroCount: memory ? memory.data.pomodoroCount : 0,
     memoryCount: memory ? memory.data.notes.length : 0,
     checkpointsCount: checkpoints ? checkpoints.count : 0,
+    brainStats: livingBrain ? livingBrain.getStats() : null,
     usage: teamManager ? { ...teamManager.usage } : { promptTokens: 0, outputTokens: 0, totalTokens: 0, calls: 0 }
   };
 }
@@ -498,6 +529,11 @@ function runApprovedShellCommand(command, cwd) {
   return new Promise((resolve) => {
     const cmd = String(command || '').trim();
     if (!cmd) return resolve({ ok: false, output: 'No command provided.' });
+    const ethics = evaluateCommand(cmd);
+    if (!ethics.allowed) {
+      if (livingBrain) livingBrain.recordEthicsBlock();
+      return resolve({ ok: false, output: ethics.reason });
+    }
     const workDir = cwd && fs.existsSync(cwd) ? cwd : (config.workspaceDir && fs.existsSync(config.workspaceDir) ? config.workspaceDir : process.cwd());
     exec(cmd, { cwd: workDir, timeout: 25000, maxBuffer: 256 * 1024 }, (err, stdout, stderr) => {
       const output = (stdout || stderr || (err ? err.message : 'Done.')).trim().slice(0, 1200);
@@ -509,6 +545,31 @@ function runApprovedShellCommand(command, cwd) {
 function setupIpc() {
   ipcMain.handle('agent:ask', async (_e, text) => brain.respond(text));
   ipcMain.handle('agent:reset', () => { brain.reset(); return { ok: true }; });
+
+  ipcMain.handle('brain:stats', () => (livingBrain ? livingBrain.getStats() : null));
+  ipcMain.handle('brain:feedback', (_e, payload = {}) => {
+    if (!livingBrain) return { ok: false, error: 'Living brain unavailable.' };
+    const res = livingBrain.learnFromFeedback(payload);
+    sendToRenderer('aura:brain-updated', livingBrain.getStats());
+    return res;
+  });
+  ipcMain.handle('brain:set-topics', (_e, topics) => {
+    if (!livingBrain) return [];
+    const updated = livingBrain.setTopics(topics);
+    sendToRenderer('aura:brain-updated', livingBrain.getStats());
+    return updated;
+  });
+  ipcMain.handle('brain:learn-now', async () => {
+    if (!livingBrain) return { ok: false, error: 'Living brain unavailable.' };
+    const res = await livingBrain.syncTrackedTopics();
+    sendToRenderer('aura:brain-updated', livingBrain.getStats());
+    return res;
+  });
+  ipcMain.handle('brain:reset', () => {
+    if (livingBrain) livingBrain.reset();
+    sendToRenderer('aura:brain-updated', livingBrain ? livingBrain.getStats() : null);
+    return getPublicConfig();
+  });
 
   ipcMain.handle('agent:approve-action', async (_e, payload = {}) => {
     if (payload.kind === 'file_write') {
@@ -606,6 +667,7 @@ if (!gotLock) {
 
     // Gentle non-blocking update check shortly after launch
     setTimeout(async () => {
+      if (config.autoCheckUpdates === false) return;
       const status = await checkForUpdates({ currentVersion: pkg.version });
       if (status && status.updateAvailable) sendToRenderer('aura:update-status', status);
     }, 6000);

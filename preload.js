@@ -10,6 +10,11 @@ contextBridge.exposeInMainWorld('auraAPI', {
   getTeam: () => ipcRenderer.invoke('team:get'),
   hireAgent: (opts) => ipcRenderer.invoke('team:hire', opts),
   dismissAgent: (workerId) => ipcRenderer.invoke('team:dismiss', workerId),
+  getBrainStats: () => ipcRenderer.invoke('brain:stats'),
+  sendFeedback: (payload) => ipcRenderer.invoke('brain:feedback', payload),
+  setBrainTopics: (topics) => ipcRenderer.invoke('brain:set-topics', topics),
+  learnFromWebNow: () => ipcRenderer.invoke('brain:learn-now'),
+  resetBrain: () => ipcRenderer.invoke('brain:reset'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   openUpdateUrl: (url) => ipcRenderer.invoke('updater:open', url),
   pickWorkspace: () => ipcRenderer.invoke('workspace:pick'),
@@ -31,6 +36,11 @@ contextBridge.exposeInMainWorld('auraAPI', {
     const listener = (_e, payload) => handler(payload);
     ipcRenderer.on('aura:team-updated', listener);
     return () => ipcRenderer.removeListener('aura:team-updated', listener);
+  },
+  onBrainUpdated: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('aura:brain-updated', listener);
+    return () => ipcRenderer.removeListener('aura:brain-updated', listener);
   },
   onApprovalQueued: (handler) => {
     const listener = (_e, payload) => handler(payload);

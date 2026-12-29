@@ -1,5 +1,7 @@
 'use strict';
 
+const { getCoreEthicsPrompt, evaluateRequest } = require('./ethics-guard');
+
 const DEFAULT_MODEL = 'gemini-2.5-flash';
 const MAX_HISTORY_TURNS = 12;
 const MAX_TOOL_ROUNDS = 10;
@@ -70,6 +72,7 @@ class AgentBrain {
     this.fetchImpl = options.fetchImpl || globalThis.fetch;
     this.skills = options.skills || null;
     this.memory = options.memory || null;
+    this.livingBrain = options.livingBrain || null;
     this.getWorkspaceDir = options.getWorkspaceDir || (() => '');
     this.onStep = options.onStep || (() => {});
     this.onUsage = options.onUsage || (() => {});
@@ -89,18 +92,26 @@ class AgentBrain {
     return this.apiKey || (process.env.GEMINI_API_KEY ? process.env.GEMINI_API_KEY.trim() : '');
   }
 
-  buildSystemInstruction() {
+  buildSystemInstruction(currentQuery = '') {
     const ws = this.getWorkspaceDir();
+    const brainContext = this.livingBrain ? this.livingBrain.buildBrainPromptContext(currentQuery) : '';
+    const ethics = getCoreEthicsPrompt();
+
     if (this.isWorker) {
       return [
+        ethics,
         `You are ${this.agentName}, a specialized helper creature reporting directly to Aura (the Boss).`,
         'Use only your assigned tools carefully, keep updates crisp, and return clear findings to Aura.',
-        ws ? `Active workspace directory: ${ws}` : ''
-      ].filter(Boolean).join(' ');
+        ws ? `Active workspace directory: ${ws}` : '',
+        brainContext
+      ].filter(Boolean).join('\n\n');
     }
+
     const parts = [
+      ethics,
       'You are Aura, the BOSS of an autonomous AI creature team floating directly on the user\'s desktop with no app background.',
       PERSONALITY_PROMPTS[this.personality] || PERSONALITY_PROMPTS.buddy,
+      'You have your own persistent Self-Learning Brain (learn_from_web, record_lesson, inspect_brain) that improves from real-world experience and web knowledge without needing code updates.',
       'For multi-part or parallel tasks, you can hire specialized mini-creatures beside you using hire_agent (roles: coder, researcher, tester, vision, scribe), then collect_team_results to synthesize one final crisp answer for the user, and dismiss_agent when finished.',
       'You also have full direct tools: list_directory, search_code, read_file, write_file, edit_file, undo_last_edit, run_terminal_command, web_fetch_url, open_app_or_url, control_media_volume, look_at_screen, search_local_files, web_search, set_timer_or_reminder, read_clipboard, write_clipboard, remember_fact, recall_memory, forget_fact, and switch_personality.',
       ws ? `Active workspace directory: ${ws}` : 'No workspace folder is currently selected; ask the user to pick one in Settings before editing project files.',
@@ -110,7 +121,8 @@ class AgentBrain {
       const memSummary = this.memory.buildSummaryPrompt();
       if (memSummary) parts.push(`Long-term memory context: ${memSummary}`);
     }
-    return parts.join(' ');
+    if (brainContext) parts.push(brainContext);
+    return parts.join('\n\n');
   }
 
   reset() {
@@ -145,13 +157,37 @@ class AgentBrain {
       };
     }
 
+    // Immutable Core Ethics front gate — runs BEFORE Gemini or any tool!
+    const ethics = evaluateRequest(prompt);
+    if (!ethics.allowed) {
+      if (this.livingBrain) this.livingBrain.recordEthicsBlock();
+      return {
+        text: ethics.reason,
+        source: 'ethics',
+        skill: 'Core Ethics',
+        steps: [`Blocked: ${ethics.category}`],
+        action: null,
+        actions: [],
+        model: this.model,
+        personality: this.personality
+      };
+    }
+
     const apiKey = this.getActiveApiKey();
     if (!apiKey) {
-      return this.respondDemo(prompt);
+      const demoReply = await this.respondDemo(prompt);
+      if (this.livingBrain && demoReply.source !== 'ethics') {
+        this.livingBrain.learnFromInteraction({ prompt, steps: demoReply.steps || [] });
+      }
+      return demoReply;
     }
 
     try {
-      return await this.callGeminiWithTools(prompt, apiKey);
+      const liveReply = await this.callGeminiWithTools(prompt, apiKey);
+      if (this.livingBrain && liveReply.source !== 'error') {
+        this.livingBrain.learnFromInteraction({ prompt, steps: liveReply.steps || [] });
+      }
+      return liveReply;
     } catch (error) {
       const message = error && error.message ? error.message : 'Unable to reach Gemini right now.';
       return {
@@ -168,11 +204,11 @@ class AgentBrain {
     }
   }
 
-  async callGeminiRaw(contents, apiKey, includeTools = true) {
+  async callGeminiRaw(contents, apiKey, includeTools = true, currentQuery = '') {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const body = {
       systemInstruction: {
-        parts: [{ text: this.buildSystemInstruction() }]
+        parts: [{ text: this.buildSystemInstruction(currentQuery) }]
       },
       contents,
       generationConfig: {
@@ -227,7 +263,7 @@ class AgentBrain {
     let finalText = '';
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const payload = await this.callGeminiRaw(contents, apiKey, Boolean(this.skills));
+      const payload = await this.callGeminiRaw(contents, apiKey, Boolean(this.skills), prompt);
       const candidate = payload && payload.candidates && payload.candidates[0];
       const parts = (candidate && candidate.content && candidate.content.parts) || [];
 
@@ -318,7 +354,22 @@ class AgentBrain {
     let skill = null;
     let text = '';
 
-    // 0. Creature Team hiring, status, dismiss, and Undo in Demo Mode
+    // 0a. Self-Learning Brain Demo Commands
+    if (/^(?:learn\s+about|study|update\s+brain\s+on)\s+(.+)/i.test(prompt) && this.skills) {
+      const topic = prompt.match(/^(?:learn\s+about|study|update\s+brain\s+on)\s+(.+)/i)[1].replace(/[.!?]+$/, '').trim();
+      const res = await this.skills.execute('learn_from_web', { topic });
+      skill = res.skill || 'Web Learning';
+      if (res.step) steps.push(res.step);
+      text = res.result.ok
+        ? `Learned something new about ${topic}: ${res.result.summary.slice(0, 180)}`
+        : (res.result.error || 'Could not learn from the web right now.');
+    } else if (/\bwhat have you learned\b|\bbrain stats\b|\binspect brain\b|\bmy brain\b/.test(lower) && this.skills) {
+      const res = await this.skills.execute('inspect_brain', {});
+      skill = 'Brain';
+      const st = res.result.stats || {};
+      text = `My living brain holds ${st.lessonCount || 0} experience lesson(s), ${st.knowledgeCount || 0} web knowledge note(s), and ${st.playbookCount || 0} playbook(s). Core Ethics blocked ${st.ethicsBlocks || 0} unsafe request(s).`;
+    } else
+    // 0b. Creature Team hiring, status, dismiss, and Undo in Demo Mode
     if (/\bhire\b/i.test(prompt) && this.skills) {
       const roles = [];
       if (/research/i.test(lower)) roles.push('researcher');

@@ -1,39 +1,38 @@
-# Aura v2.0 — Autonomous Boss AI Creature Team
+# Aura v3.0 — Self-Learning Boss AI Creature Team
 
-Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion. **Aura (the Boss, wearing a golden crown)** floats directly on your screen with **no app background** — and whenever a task gets big, **Aura hires specialized helper creatures** right onto your desktop to work in parallel as a living team!
+Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, hires helper creatures to work in parallel, **continuously learns from real-world experience and the web without requiring app code updates**, offers **in-app update controls**, and protects every action with an **immutable Core Ethics Shield**.
 
-## What's New in v2.0
+## What's New in v3.0
 
-### 1. Visual Creature Team ("Aura Is Always the Boss")
-- **Aura (Boss)** — Pearl/cyan sky-spirit with a **golden crown**: plans tasks, hires helpers via `hire_agent`, collects reports, handles *all* your **Approve / Cancel** cards in one queue, and speaks the final answer.
-- **Byte (Coder)** — Sapphire sprite with **glasses**: writes & patches workspace files (with file-lock protection).
-- **Leaf (Researcher)** — Emerald sprite with a **leaf sprout**: strictly read-only codebase/web/docs scouting.
-- **Bolt (Tester)** — Amber sprite with a **shield**: runs tests & diagnoses errors.
-- **Iris (Designer / Vision)** — Coral sprite with a **star**: screen vision & UI layout review.
-- **Quill (Scribe)** — Ice-silver sprite with a **quill**: docs, READMEs, & clipboard polishing.
-- **Follow-the-leader dragging:** Drag Aura across your desktop and active helper creatures follow smoothly! Pin favorites or dismiss them back into Aura anytime.
+### 1. Persistent Self-Learning Brain (`userData/brain.json`)
+Aura improves continuously across restarts—without modifying its own executable binary:
+- **Real-World Experience Learning** — automatically captures user corrections (*"actually..."*, *"from now on..."*, *"always..."*), saves multi-step winning **Playbooks**, and reinforces approaches when you click **`👍`** / **`👎`** inside the speech bubble.
+- **Autonomous Web Knowledge Updates** — refreshes tracked topics from the live web (`learn_from_web` tool, **Learn Now** button, or optional background **Auto-learn from the web** toggle).
+- **Shared Brain Context** — relevant learned lessons and web facts are injected dynamically into Aura **and every hired helper creature** on every turn.
 
-### 2. Smart Productivity & Safety
-- **One-Click Undo / File Checkpoints** (`↩` button or say *"undo last edit"*) — snapshots every file before editing so you can restore previous contents (or remove newly created files) instantly.
-- **Smart Model Routing** — Run **Aura (Boss)** on `gemini-2.5-pro` / `gemini-2.5-flash` while helper creatures run fast & cheap (`gemini-2.0-flash`).
-- **Live Token & Call Meter** inside Settings tracking total Gemini usage across Boss + all helpers.
+### 2. Immutable Core Ethics Shield (`src/ethics-guard.js`)
+Hard-locked in code (**cannot be disabled, edited, or overridden** by prompts, webpages, helper agents, or learned notes):
+- Blocks illegal activities, malware, phishing, credential theft, fraud, self-harm, and ethics-override attempts.
+- Blocks destructive shell commands (`rm -rf /`, disk formats, fork bombs, `curl | bash`, disabling OS security).
+- Filters every lesson and web snippet before it enters `brain.json` to prevent prompt-injection poisoning.
 
-### 3. Hands-Free & Auto-Updates
-- **Offline Wake Word (`"Hey Aura"`)** toggle in Settings with a gentle chime.
-- **GitHub Releases Auto-Updater** — checks `releases/latest` automatically and via **Settings → Check Updates**.
+### 3. In-App Update Options
+- **Auto-check app updates** toggle (checks GitHub Releases on launch).
+- **Check Updates** button right in Settings & system tray menu.
+- Opens/downloads the latest permanent Windows `.exe` release directly when a new version ships.
 
-## Download Windows `.exe`
-Grab permanent builds from **GitHub Releases** (`v2.0.0`):
-- `Aura-Setup-2.0.0.exe` (Windows NSIS installer with Desktop & Start Menu shortcuts)
-- `Aura-Portable-2.0.0.exe` (Standalone portable `.exe`)
+## Everything Included from v1.0 & v2.0
+- **Visual Creature Team** — Aura (Boss crown), **Byte** (Coder glasses), **Leaf** (Researcher sprout), **Bolt** (Tester shield), **Iris** (Designer star), **Quill** (Scribe quill) with follow-the-leader dragging & single Boss approval queue.
+- **Autonomous Coding Tools** — `list_directory`, `search_code`, `read_file`, `write_file`, `edit_file`, `run_terminal_command`, `web_fetch_url`, **One-Click Undo Checkpoints**.
+- **Smart Model Routing**, **Token/Call Meter**, **Wake Word (`"Hey Aura"`)**, **Screen Vision**, **Clipboard Helper**, **App Launcher**, **Media/Volume**, **Pomodoro & Timers**, **Long-Term Memory**, and **3 Personalities** (`Buddy`, `Jarvis`, `Coach`).
 
-Or build locally on Windows by double-clicking **`build-windows.bat`**, or run:
+## Download Windows `.exe` (`v3.0.0`)
+- `Aura-Setup-3.0.0.exe` (Windows NSIS installer)
+- `Aura-Portable-3.0.0.exe` (Standalone portable `.exe`)
+From: https://github.com/vikashdebuka/aura-live-ai-agent/releases/tag/v3.0.0
+
+## Checks & Tests
 ```bash
-npm install
-npm start          # Launch Aura + Creature Team overlay
-npm run check      # Syntax-check all 15 JS files
-npm test           # Run full v2.0 unit test suite
-npm run build:win  # Build Windows installer + portable EXE
+npm run check   # Syntax-check all 17 JS files
+npm test        # Run v3.0 Core Ethics, Living Brain, Team, Undo & EXE tests
 ```
-
-Global shortcut: **`Ctrl+Shift+A`** (Windows/Linux) or **`Cmd+Shift+A`** (macOS).
