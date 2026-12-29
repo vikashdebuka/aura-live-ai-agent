@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 
 const { AgentBrain, MAX_TOOL_ROUNDS, parseTimerRequest, trySafeArithmetic } = require('../src/agent-brain');
+const { CharacterRefsStore } = require('../src/character-refs');
 const { CheckpointStore } = require('../src/checkpoints');
 const { evaluateRequest, evaluateCommand, evaluateLearningEntry, getCoreEthicsPrompt } = require('../src/ethics-guard');
 const { LivingBrain } = require('../src/living-brain');
@@ -195,7 +196,49 @@ async function runTests() {
   assert.strictEqual(blockedReply.source, 'ethics');
   assert.strictEqual(blockedReply.skill, 'Core Ethics');
 
-  // 11. Icons validity
+  // 11. Per-character reference image store & AI style matching
+  const refsDir = path.join(tmpDir, 'character-refs');
+  const sampleImgPath = path.join(tmpDir, 'dragon.png');
+  fs.writeFileSync(sampleImgPath, createTrayIconBuffer(32));
+  const refs = new CharacterRefsStore(refsDir);
+
+  const badExt = refs.setImageFromPath('boss', path.join(tmpDir, 'note.txt'));
+  assert.strictEqual(badExt.ok, false);
+
+  const savedBoss = refs.setImageFromPath('boss', sampleImgPath, 'avatar');
+  assert.strictEqual(savedBoss.ok, true);
+  assert.match(savedBoss.appearance.dataUrl, /^data:image\/png;base64,/);
+
+  const savedCoder = refs.setImageFromPath('coder', sampleImgPath, 'avatar');
+  assert.strictEqual(savedCoder.ok, true);
+  assert.strictEqual(refs.setMode('coder', 'style').appearance.mode, 'style');
+
+  const matched = await refs.extractStylePalette({
+    role: 'boss',
+    apiKey: 'test-key',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [{
+          content: {
+            parts: [{ text: '{"bodyTop":[255,240,220],"bodyMid":[255,140,80],"bodyBot":[180,45,30],"accent":[255,215,90],"earInner":[255,190,120],"cheek":[255,110,130],"glow":[255,120,60],"styleNote":"Fiery sunset dragon vibe"}' }]
+          }
+        }]
+      })
+    })
+  });
+  assert.strictEqual(matched.ok, true);
+  assert.strictEqual(matched.appearance.mode, 'style');
+  assert.deepStrictEqual(matched.appearance.palette.accent, [255, 215, 90]);
+  assert.strictEqual(matched.appearance.styleNote, 'Fiery sunset dragon vibe');
+
+  const reloadedRefs = new CharacterRefsStore(refsDir);
+  assert.ok(reloadedRefs.getPublicMap().boss);
+  assert.ok(reloadedRefs.getPublicMap().coder);
+  assert.strictEqual(reloadedRefs.clearRole('coder').ok, true);
+  assert.strictEqual(reloadedRefs.getPublicForRole('coder'), null);
+
+  // 12. Icons validity
   const png = createTrayIconBuffer(32);
   assert.deepStrictEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   const ico = fs.readFileSync(path.join(__dirname, '..', 'assets', 'icon.ico'));
@@ -204,7 +247,7 @@ async function runTests() {
 
   if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('All Aura v3.0 Living Brain, Web Learning, Core Ethics, Team, Undo & EXE tests passed!');
+  console.log('All Aura v3.1 Reference Images, Living Brain, Core Ethics, Team, Undo & EXE tests passed!');
 }
 
 runTests().catch((err) => {

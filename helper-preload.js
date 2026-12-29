@@ -10,5 +10,10 @@ contextBridge.exposeInMainWorld('helperAPI', {
     const listener = (_event, payload) => handler(payload);
     ipcRenderer.on('helper:update', listener);
     return () => ipcRenderer.removeListener('helper:update', listener);
+  },
+  onAppearance: (handler) => {
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('helper:appearance', listener);
+    return () => ipcRenderer.removeListener('helper:appearance', listener);
   }
 });

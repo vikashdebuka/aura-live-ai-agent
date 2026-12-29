@@ -1,6 +1,15 @@
-# Aura v3.0 — Self-Learning Boss AI Creature Team
+# Aura v3.1 — Self-Learning Boss AI Creature Team
 
-Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, hires helper creatures to work in parallel, **continuously learns from real-world experience and the web without requiring app code updates**, offers **in-app update controls**, and protects every action with an **immutable Core Ethics Shield**.
+Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, hires helper creatures to work in parallel, lets you **customize each character's look with your own reference image**, **continuously learns from real-world experience and the web without requiring app code updates**, offers **in-app update controls**, and protects every action with an **immutable Core Ethics Shield**.
+
+## What's New in v3.1
+
+### Character Look Studio (Per-Character Reference Images)
+Open **Settings → Character Look (Reference Image)** and customize **Aura (Boss)**, **Byte (Coder)**, **Leaf (Researcher)**, **Bolt (Tester)**, **Iris (Designer)**, or **Quill (Scribe)** independently:
+- **Upload Image…** (`PNG`, `JPG`, `WEBP`, `GIF`, max 8 MB) — safely copied into `userData/character-refs/` so it persists forever.
+- **Mode: Avatar** — floats your chosen image directly on screen with zero background, glowing state ring, bobbing, talking pulse, sleepy `zZz`, and Boss crown!
+- **Match Colors (AI Style Match)** — uses **Gemini Vision** to extract a harmonious color palette from your reference image and restyle the animated sky-spirit creature!
+- **Reset** anytime to restore the character's default look.
 
 ## What's New in v3.0
 

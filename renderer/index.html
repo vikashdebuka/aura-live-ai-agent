@@ -33,6 +33,30 @@
           </select>
         </label>
 
+        <div class="look-studio">
+          <div class="field-label">
+            <span>Character Look (Reference Image)</span>
+            <button id="look-reset-btn" class="text-danger-btn" type="button">Reset</button>
+          </div>
+          <div class="look-row">
+            <select id="look-role-select" aria-label="Select character to customize">
+              <option value="boss">Aura (Boss)</option>
+              <option value="coder">Byte (Coder)</option>
+              <option value="researcher">Leaf (Researcher)</option>
+              <option value="tester">Bolt (Tester)</option>
+              <option value="vision">Iris (Designer)</option>
+              <option value="scribe">Quill (Scribe)</option>
+            </select>
+            <img id="look-preview" class="look-preview hidden" alt="Reference preview" />
+          </div>
+          <div class="look-actions">
+            <button id="look-pick-btn" class="mini-pill-btn" type="button">Upload Image…</button>
+            <button id="look-mode-btn" class="mini-pill-btn" type="button" title="Toggle between Avatar Image or AI-Matched Colors">Mode: Avatar</button>
+            <button id="look-match-btn" class="mini-pill-btn" type="button" title="Use Gemini Vision to match creature colors to image">Match Colors</button>
+          </div>
+          <span id="look-status" class="look-status">Default sky-spirit look</span>
+        </div>
+
         <div class="field">
           <span class="field-label">
             Coding Workspace

@@ -1,13 +1,13 @@
 {
   "name": "aura-live-ai-agent",
-  "version": "3.0.0",
-  "description": "Autonomous Boss AI desktop creature with a self-learning Living Brain, real-world web updates, immutable Core Ethics, spawnable creature team, and Windows EXE.",
+  "version": "3.1.0",
+  "description": "Autonomous Boss AI desktop creature with per-character reference images, self-learning Living Brain, Core Ethics, spawnable creature team, and Windows EXE.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
     "generate-icons": "node src/icon-generator.js",
-    "check": "node --check main.js && node --check preload.js && node --check helper-preload.js && node --check src/agent-brain.js && node --check src/checkpoints.js && node --check src/ethics-guard.js && node --check src/living-brain.js && node --check src/memory-store.js && node --check src/skills.js && node --check src/team-manager.js && node --check src/updater.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js && node --check renderer/helper.js",
+    "check": "node --check main.js && node --check preload.js && node --check helper-preload.js && node --check src/agent-brain.js && node --check src/character-refs.js && node --check src/checkpoints.js && node --check src/ethics-guard.js && node --check src/living-brain.js && node --check src/memory-store.js && node --check src/skills.js && node --check src/team-manager.js && node --check src/updater.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js && node --check renderer/helper.js",
     "test": "node tests/agent-brain.test.js",
     "prebuild": "npm run generate-icons && npm test",
     "build": "electron-builder",

@@ -43,6 +43,13 @@
     settingsPanel: document.getElementById('settings-panel'),
     settingsClose: document.getElementById('settings-close'),
     personalitySelect: document.getElementById('personality-select'),
+    lookRoleSelect: document.getElementById('look-role-select'),
+    lookPreview: document.getElementById('look-preview'),
+    lookPickBtn: document.getElementById('look-pick-btn'),
+    lookModeBtn: document.getElementById('look-mode-btn'),
+    lookMatchBtn: document.getElementById('look-match-btn'),
+    lookResetBtn: document.getElementById('look-reset-btn'),
+    lookStatus: document.getElementById('look-status'),
     pickWorkspaceBtn: document.getElementById('pick-workspace-btn'),
     workspacePath: document.getElementById('workspace-path'),
     autoEditToggle: document.getElementById('auto-edit-toggle'),
@@ -706,6 +713,91 @@
     });
   }
 
+  let appearancesMap = {};
+
+  function renderLookStudio() {
+    const role = dom.lookRoleSelect.value || 'boss';
+    const appData = appearancesMap[role] || null;
+    if (appData && appData.dataUrl) {
+      dom.lookPreview.src = appData.dataUrl;
+      dom.lookPreview.classList.remove('hidden');
+      dom.lookModeBtn.textContent = appData.mode === 'style' ? 'Mode: Style Match' : 'Mode: Avatar';
+      dom.lookStatus.textContent = appData.mode === 'style' && appData.styleNote
+        ? `Style: ${appData.styleNote}`
+        : `Image: ${appData.originalName || 'custom reference'}`;
+    } else {
+      dom.lookPreview.classList.add('hidden');
+      dom.lookPreview.removeAttribute('src');
+      dom.lookModeBtn.textContent = 'Mode: Avatar';
+      dom.lookStatus.textContent = 'Default sky-spirit look';
+    }
+    orb.setCustomAppearance(appearancesMap.boss || null);
+  }
+
+  dom.lookRoleSelect.addEventListener('change', renderLookStudio);
+
+  dom.lookPickBtn.addEventListener('click', async () => {
+    const role = dom.lookRoleSelect.value || 'boss';
+    const res = await api.pickCharacterImage({ role, mode: 'avatar' });
+    if (res && res.ok && res.appearance) {
+      appearancesMap[role] = res.appearance;
+      renderLookStudio();
+      showBubble(`Updated ${role}'s look from your reference image!`, '', 'Appearance');
+      orb.spawnPulse(0.75);
+    } else if (res && res.error) {
+      dom.lookStatus.textContent = res.error;
+    }
+  });
+
+  dom.lookModeBtn.addEventListener('click', async () => {
+    const role = dom.lookRoleSelect.value || 'boss';
+    const cur = appearancesMap[role];
+    if (!cur) {
+      dom.lookStatus.textContent = 'Upload an image first!';
+      return;
+    }
+    const nextMode = cur.mode === 'style' ? 'avatar' : 'style';
+    const res = await api.setCharacterMode({ role, mode: nextMode });
+    if (res && res.ok && res.appearance) {
+      appearancesMap[role] = res.appearance;
+      renderLookStudio();
+    }
+  });
+
+  dom.lookMatchBtn.addEventListener('click', async () => {
+    const role = dom.lookRoleSelect.value || 'boss';
+    dom.lookMatchBtn.textContent = 'Matching...';
+    const res = await api.matchCharacterStyle({ role });
+    dom.lookMatchBtn.textContent = 'Match Colors';
+    if (res && res.ok && res.appearance) {
+      appearancesMap[role] = res.appearance;
+      renderLookStudio();
+      showBubble(`Matched ${role}'s colors from your reference image!`, '', 'Appearance');
+      orb.spawnPulse(0.8);
+    } else if (res && res.error) {
+      dom.lookStatus.textContent = res.error;
+    }
+  });
+
+  dom.lookResetBtn.addEventListener('click', async () => {
+    const role = dom.lookRoleSelect.value || 'boss';
+    const res = await api.resetCharacterLook(role);
+    if (res && res.ok) {
+      delete appearancesMap[role];
+      renderLookStudio();
+      showBubble(`Reset ${role} back to its default spirit look.`, '', 'Appearance');
+    }
+  });
+
+  if (api.onAppearanceUpdated) {
+    api.onAppearanceUpdated((payload) => {
+      if (payload && payload.appearances) {
+        appearancesMap = payload.appearances;
+        renderLookStudio();
+      }
+    });
+  }
+
   api.onCommand((cmd) => {
     if (!cmd || !cmd.type) return;
     wakeFromNap();
@@ -727,6 +819,14 @@
   async function boot() {
     const cfg = await api.getConfig();
     applyConfigToUi(cfg);
+    if (api.getAppearances) {
+      try {
+        appearancesMap = (await api.getAppearances()) || {};
+        renderLookStudio();
+      } catch {
+        // ignore
+      }
+    }
 
     const pool = GREETINGS[cfg.personality] || GREETINGS.buddy;
     const greeting = pool[Math.floor(Math.random() * pool.length)];

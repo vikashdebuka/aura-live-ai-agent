@@ -61,4 +61,10 @@
       if (w.status === 'done') creature.spawnPulse(0.8);
     });
   }
+  if (api && api.onAppearance) {
+    api.onAppearance((appearance) => {
+      creature.setCustomAppearance(appearance || null);
+      if (appearance) creature.spawnPulse(0.6);
+    });
+  }
 })();

@@ -15,6 +15,11 @@ contextBridge.exposeInMainWorld('auraAPI', {
   setBrainTopics: (topics) => ipcRenderer.invoke('brain:set-topics', topics),
   learnFromWebNow: () => ipcRenderer.invoke('brain:learn-now'),
   resetBrain: () => ipcRenderer.invoke('brain:reset'),
+  getAppearances: () => ipcRenderer.invoke('appearance:get-all'),
+  pickCharacterImage: (opts) => ipcRenderer.invoke('appearance:pick-image', opts),
+  setCharacterMode: (opts) => ipcRenderer.invoke('appearance:set-mode', opts),
+  matchCharacterStyle: (opts) => ipcRenderer.invoke('appearance:match-style', opts),
+  resetCharacterLook: (role) => ipcRenderer.invoke('appearance:reset', role),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   openUpdateUrl: (url) => ipcRenderer.invoke('updater:open', url),
   pickWorkspace: () => ipcRenderer.invoke('workspace:pick'),
@@ -27,6 +32,11 @@ contextBridge.exposeInMainWorld('auraAPI', {
   moveWindowBy: (dx, dy) => ipcRenderer.send('window:move-by', { dx, dy }),
   hideWindow: () => ipcRenderer.send('window:hide'),
   quitApp: () => ipcRenderer.send('app:quit'),
+  onAppearanceUpdated: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('aura:appearance-updated', listener);
+    return () => ipcRenderer.removeListener('aura:appearance-updated', listener);
+  },
   onStep: (handler) => {
     const listener = (_e, payload) => handler(payload);
     ipcRenderer.on('aura:step', listener);

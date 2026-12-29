@@ -21,6 +21,7 @@ const {
 
 const pkg = require('./package.json');
 const { AgentBrain, DEFAULT_MODEL } = require('./src/agent-brain');
+const { CharacterRefsStore } = require('./src/character-refs');
 const { CheckpointStore } = require('./src/checkpoints');
 const { evaluateCommand } = require('./src/ethics-guard');
 const { LivingBrain } = require('./src/living-brain');
@@ -63,6 +64,7 @@ let config = { ...DEFAULT_CONFIG };
 let isQuitting = false;
 let memory = null;
 let livingBrain = null;
+let characterRefs = null;
 let checkpoints = null;
 let teamManager = null;
 let skills = null;
@@ -164,6 +166,15 @@ function spawnHelperWindow(worker) {
     accent: worker.accent
   };
   win.loadFile(path.join(__dirname, 'renderer', 'helper.html'), { query });
+  win.auraRole = worker.role;
+  win.webContents.once('did-finish-load', () => {
+    if (characterRefs) {
+      const appData = characterRefs.getPublicForRole(worker.role);
+      if (appData && !win.isDestroyed()) {
+        win.webContents.send('helper:appearance', appData);
+      }
+    }
+  });
   win.on('closed', () => helperWindows.delete(worker.id));
   helperWindows.set(worker.id, win);
 }
@@ -229,9 +240,24 @@ function createScopedSkills({ ownerId, ownerName, allowedTools }) {
   });
 }
 
+function getCharacterRefsDir() {
+  return path.join(app.getPath('userData'), 'character-refs');
+}
+
+function broadcastAppearance(role) {
+  const map = characterRefs ? characterRefs.getPublicMap() : {};
+  sendToRenderer('aura:appearance-updated', { role, appearances: map });
+  for (const win of helperWindows.values()) {
+    if (win && !win.isDestroyed() && (!role || win.auraRole === role)) {
+      win.webContents.send('helper:appearance', characterRefs ? characterRefs.getPublicForRole(win.auraRole) : null);
+    }
+  }
+}
+
 function initAgentServices() {
   memory = new MemoryStore(getMemoryPath());
   livingBrain = new LivingBrain(getBrainPath());
+  characterRefs = new CharacterRefsStore(getCharacterRefsDir());
   checkpoints = new CheckpointStore();
   teamManager = new TeamManager({
     getWorkerModel: () => config.workerModel || 'gemini-2.0-flash',
@@ -569,6 +595,37 @@ function setupIpc() {
     if (livingBrain) livingBrain.reset();
     sendToRenderer('aura:brain-updated', livingBrain ? livingBrain.getStats() : null);
     return getPublicConfig();
+  });
+
+  ipcMain.handle('appearance:get-all', () => (characterRefs ? characterRefs.getPublicMap() : {}));
+  ipcMain.handle('appearance:pick-image', async (_e, { role = 'boss', mode = 'avatar' } = {}) => {
+    const res = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: `Choose Reference Image for ${role}`,
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }]
+    });
+    if (res.canceled || !res.filePaths || !res.filePaths[0]) {
+      return { ok: false, canceled: true };
+    }
+    const saved = characterRefs.setImageFromPath(role, res.filePaths[0], mode);
+    if (saved.ok) broadcastAppearance(role);
+    return saved;
+  });
+  ipcMain.handle('appearance:set-mode', (_e, { role, mode }) => {
+    const saved = characterRefs.setMode(role, mode);
+    if (saved.ok) broadcastAppearance(role);
+    return saved;
+  });
+  ipcMain.handle('appearance:match-style', async (_e, { role }) => {
+    const key = brain ? brain.getActiveApiKey() : config.apiKey;
+    const saved = await characterRefs.extractStylePalette({ role, apiKey: key, model: config.model || DEFAULT_MODEL });
+    if (saved.ok) broadcastAppearance(role);
+    return saved;
+  });
+  ipcMain.handle('appearance:reset', (_e, role) => {
+    const saved = characterRefs.clearRole(role);
+    if (saved.ok) broadcastAppearance(role);
+    return saved;
   });
 
   ipcMain.handle('agent:approve-action', async (_e, payload = {}) => {

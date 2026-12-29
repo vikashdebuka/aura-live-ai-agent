@@ -173,6 +173,12 @@
         speed: STATE_PALETTES.idle.speed
       };
 
+      // Custom per-character reference image / AI-matched palette
+      this.customAppearance = null;
+      this.customImg = null;
+      this.customImgReady = false;
+      this.customImgUrl = '';
+
       this.resize();
       window.addEventListener('resize', () => this.resize());
       window.addEventListener('pointermove', (e) => this.handlePointerMove(e));
@@ -204,6 +210,30 @@
     setRole(role) {
       if (ROLE_THEMES[role]) {
         this.role = role;
+      }
+    }
+
+    setCustomAppearance(appearance) {
+      if (!appearance) {
+        this.customAppearance = null;
+        this.customImg = null;
+        this.customImgReady = false;
+        this.customImgUrl = '';
+        return;
+      }
+      this.customAppearance = { ...appearance };
+      if (appearance.dataUrl && appearance.dataUrl !== this.customImgUrl) {
+        this.customImgUrl = appearance.dataUrl;
+        this.customImgReady = false;
+        const img = new Image();
+        img.onload = () => {
+          this.customImg = img;
+          this.customImgReady = true;
+        };
+        img.onerror = () => {
+          this.customImgReady = false;
+        };
+        img.src = appearance.dataUrl;
       }
     }
 
@@ -268,7 +298,10 @@
 
     update(dt) {
       const baseTarget = STATE_PALETTES[this.state] || STATE_PALETTES.idle;
-      const roleTheme = ROLE_THEMES[this.role] || ROLE_THEMES.boss;
+      const customPal = this.customAppearance && this.customAppearance.mode === 'style' && this.customAppearance.palette
+        ? this.customAppearance.palette
+        : null;
+      const roleTheme = customPal || ROLE_THEMES[this.role] || ROLE_THEMES.boss;
       const target = (this.state === 'idle' || this.state === 'speaking')
         ? { ...baseTarget, ...roleTheme }
         : baseTarget;
@@ -586,6 +619,69 @@
       ctx.translate(0, bob);
       ctx.rotate(headTilt);
 
+      // Custom user reference image floating avatar mode (zero app background!)
+      const useCustomAvatar = Boolean(
+        this.customAppearance &&
+        this.customAppearance.mode === 'avatar' &&
+        this.customImgReady &&
+        this.customImg
+      );
+
+      if (useCustomAvatar) {
+        const avR = 44 + (this.state === 'speaking' ? this.smoothAudio * 4.5 : 0);
+        // Subtle glowing state ring around custom avatar
+        ctx.save();
+        ctx.strokeStyle = rgba(this.colors.accent, 0.88);
+        ctx.lineWidth = 3.2;
+        ctx.shadowColor = rgba(this.colors.glow, 0.85);
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(0, 0, avR + 2.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Circular clipped cover-fit image (preserves aspect ratio & PNG transparency!)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, avR, 0, Math.PI * 2);
+        ctx.clip();
+        if (this.state === 'sleep') ctx.globalAlpha = 0.78;
+        const iw = this.customImg.naturalWidth || 1;
+        const ih = this.customImg.naturalHeight || 1;
+        const drawScale = Math.max((avR * 2) / iw, (avR * 2) / ih);
+        const dw = iw * drawScale;
+        const dh = ih * drawScale;
+        ctx.drawImage(this.customImg, -dw / 2, -dh / 2, dw, dh);
+        ctx.restore();
+
+        // Keep Boss crown floating above Aura even with custom reference art!
+        if (this.role === 'boss') {
+          ctx.save();
+          ctx.translate(0, -avR - 8 + Math.sin(this.phase * 2.5) * 1.4);
+          ctx.fillStyle = '#ffd55c';
+          ctx.strokeStyle = '#c88719';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(-12, 6);
+          ctx.lineTo(-14, -7);
+          ctx.lineTo(-5, -1);
+          ctx.lineTo(0, -11);
+          ctx.lineTo(5, -1);
+          ctx.lineTo(14, -7);
+          ctx.lineTo(12, 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#5eeeff';
+          ctx.beginPath();
+          ctx.arc(0, -1.5, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore(); // end custom avatar body transform
+      } else {
+        // Default sky-spirit creature body
+
       // Swaying mini wisp tail behind body
       const tailSway = Math.sin(this.phase * 3.1) * 7;
       ctx.save();
@@ -775,6 +871,7 @@
       drawPaw(rightPawX, rightPawY, isWaving ? -0.9 : 0.35);
 
       ctx.restore(); // end main body
+      } // end default creature branch
 
       // Floating thought dots when thinking
       if (this.state === 'thinking') {
