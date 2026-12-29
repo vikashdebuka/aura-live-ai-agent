@@ -52,12 +52,21 @@ const ROLE_DEFS = {
     accent: '#c2dfff',
     description: 'Drafts docs, READMEs, summaries, and clipboard rewrites.',
     allowedTools: ['read_file', 'write_file', 'read_clipboard', 'write_clipboard', 'remember_fact']
+  },
+  marketer: {
+    label: 'Growth',
+    defaultName: 'Nova',
+    accessory: 'megaphone',
+    accent: '#ff7b54',
+    description: 'Marketing & Growth Lead — creates Brand Kits, viral hooks, social posts, scripts, SEO copy, and promo videos.',
+    allowedTools: ['web_search', 'web_fetch_url', 'read_file', 'remember_fact', 'save_brand_kit', 'create_marketing_campaign', 'generate_promo_video']
   }
 };
 
 function normalizeRole(rawRole) {
   const r = String(rawRole || '').trim().toLowerCase();
   if (ROLE_DEFS[r] && r !== 'boss') return r;
+  if (/market|growth|promo|social|seo|ad\b|brand|video|reel|nova/.test(r)) return 'marketer';
   if (/design|ui|css|visual|screen/.test(r)) return 'vision';
   if (/test|qa|debug|verify|bug/.test(r)) return 'tester';
   if (/research|search|read|doc.*find|scout/.test(r)) return 'researcher';

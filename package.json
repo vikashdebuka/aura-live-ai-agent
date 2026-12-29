@@ -1,13 +1,13 @@
 {
   "name": "aura-live-ai-agent",
-  "version": "4.2.0",
-  "description": "Hands-free Continuous Chat AI Assistant + 5 animated character looks (Spirit, Human, Animal, Robot, Dragon) + Reference Image Upload + Boss AI creature team.",
+  "version": "5.0.0",
+  "description": "Aura v5.0 — Auto-adapting multilingual AI Assistant (Hindi, Hinglish & world languages), Continuous Hands-Free Chat, Nova Marketing & Hybrid Promo Video Studio, 5 Animated Character Looks, Offline Pro License Keys, Living Brain & Core Ethics.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
     "generate-icons": "node src/icon-generator.js",
-    "check": "node --check main.js && node --check preload.js && node --check helper-preload.js && node --check src/agent-brain.js && node --check src/assistant-utils.js && node --check src/audit-log.js && node --check src/character-refs.js && node --check src/checkpoints.js && node --check src/ethics-guard.js && node --check src/living-brain.js && node --check src/memory-store.js && node --check src/secret-store.js && node --check src/skills.js && node --check src/team-manager.js && node --check src/updater.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js && node --check renderer/helper.js",
+    "check": "node --check main.js && node --check preload.js && node --check helper-preload.js && node --check src/agent-brain.js && node --check src/assistant-utils.js && node --check src/audit-log.js && node --check src/character-refs.js && node --check src/checkpoints.js && node --check src/ethics-guard.js && node --check src/lang-detect.js && node --check src/license-guard.js && node --check src/living-brain.js && node --check src/marketing-studio.js && node --check src/memory-store.js && node --check src/secret-store.js && node --check src/skills.js && node --check src/team-manager.js && node --check src/updater.js && node --check src/icon-generator.js && node --check src/tray-icon.js && node --check renderer/orb.js && node --check renderer/voice.js && node --check renderer/app.js && node --check renderer/helper.js",
     "test": "node tests/agent-brain.test.js",
     "prebuild": "npm run generate-icons && npm test",
     "build": "electron-builder",

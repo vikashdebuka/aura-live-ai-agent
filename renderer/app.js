@@ -51,6 +51,14 @@
     lookMatchBtn: document.getElementById('look-match-btn'),
     lookResetBtn: document.getElementById('look-reset-btn'),
     lookStatus: document.getElementById('look-status'),
+    brandNameInput: document.getElementById('brand-name-input'),
+    brandTaglineInput: document.getElementById('brand-tagline-input'),
+    studioCampaignBtn: document.getElementById('studio-campaign-btn'),
+    studioReelBtn: document.getElementById('studio-reel-btn'),
+    studioLaunchBtn: document.getElementById('studio-launch-btn'),
+    licenseBadge: document.getElementById('license-badge'),
+    licenseKeyInput: document.getElementById('license-key-input'),
+    licenseActivateBtn: document.getElementById('license-activate-btn'),
     pickWorkspaceBtn: document.getElementById('pick-workspace-btn'),
     workspacePath: document.getElementById('workspace-path'),
     autoEditToggle: document.getElementById('auto-edit-toggle'),
@@ -355,8 +363,20 @@
     dom.voiceSelect.value = currentConfig.voiceName || '';
     dom.rateSlider.value = String(currentConfig.voiceRate || 1.0);
     dom.rateReadout.textContent = `${(Number(currentConfig.voiceRate) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x`;
-    dom.sttLangSelect.value = currentConfig.sttLang || 'en-IN';
+    dom.sttLangSelect.value = currentConfig.sttLang || 'auto';
     dom.defaultCityInput.value = currentConfig.defaultCity || '';
+    if (currentConfig.brandKit) {
+      if (dom.brandNameInput && document.activeElement !== dom.brandNameInput) {
+        dom.brandNameInput.value = currentConfig.brandKit.productName || '';
+      }
+      if (dom.brandTaglineInput && document.activeElement !== dom.brandTaglineInput) {
+        dom.brandTaglineInput.value = currentConfig.brandKit.tagline || '';
+      }
+    }
+    if (currentConfig.license && dom.licenseBadge) {
+      dom.licenseBadge.textContent = currentConfig.license.tier === 'pro' ? 'Pro Active' : 'Preview Pro';
+      dom.licenseBadge.title = currentConfig.license.label || '';
+    }
     dom.screenShareToggle.checked = Boolean(currentConfig.hideFromScreenShare);
     dom.wakeWordToggle.checked = Boolean(currentConfig.wakeWordEnabled);
     dom.followUpToggle.checked = Boolean(currentConfig.followUpMode);
@@ -419,16 +439,19 @@
 
     const lower = cleaned.toLowerCase();
 
-    // Quick voice pause for Continuous Hands-Free Chat
-    if (/^(?:stop listening|go to sleep|pause chat|pause listening|stop chatting|bye aura|goodbye aura|quiet now)[.!?]*$/i.test(cleaned)) {
+    // Quick voice pause for Continuous Hands-Free Chat (English + Hindi/Hinglish!)
+    if (/^(?:stop listening|go to sleep|pause chat|pause listening|stop chatting|bye aura|goodbye aura|quiet now|ruko|chup ho jao|alvida|bas karo|so jao|रुक जाओ|चुप हो जाओ|अलविदा)[.!?]*$/i.test(cleaned)) {
       handsFreePaused = true;
       clearTimeout(continuousListenTimer);
       voice.configure({ continuousChat: false });
       voice.stopListening();
       setVisualState('sleep', 'Paused');
-      const bye = 'Okay! Say "Hey Aura" or click me whenever you want to keep chatting.';
+      const isHi = /ruko|chup|alvida|bas karo|so jao|रुक|चुप|अलविदा/i.test(cleaned);
+      const bye = isHi
+        ? 'Theek hai! Jab baat karni ho, "Hey Aura" boliye ya mujh par click kariye.'
+        : 'Okay! Say "Hey Aura" or click me whenever you want to keep chatting.';
       showBubble(bye, `You: "${cleaned}"`, 'Hands-Free');
-      await voice.speak(bye);
+      await voice.speak(bye, isHi ? 'hi-IN' : 'en-IN');
       return;
     }
 
@@ -493,6 +516,8 @@
 
       isBusy = false;
       const responseText = (reply && reply.text) || 'Ready for your next command!';
+      const detectedCode = reply && reply.detectedLang && reply.detectedLang.code ? reply.detectedLang.code : '';
+      if (detectedCode) voice.setActiveLang(detectedCode);
       setVisualState(reply && (reply.source === 'error' || reply.source === 'ethics') ? 'error' : 'speaking');
       showBubble(responseText, `You: "${cleaned}"`, (reply && reply.skill) || '');
       if (reply && reply.source !== 'ethics' && reply.source !== 'error') {
@@ -500,7 +525,7 @@
       }
       refreshMemoryStats();
       if (api.getBrainStats) api.getBrainStats().then(renderBrainStats).catch(() => {});
-      await voice.speak(responseText);
+      await voice.speak(responseText, detectedCode);
       if (canContinuousChat() && reply && reply.source !== 'stopped' && reply.source !== 'error') {
         scheduleContinuousListen(260);
       } else if (!voice.isListening && !isBusy) {
@@ -774,15 +799,63 @@
       clickThrough: dom.clickThroughToggle.checked
     };
     if (enteredKey) payload.apiKey = enteredKey;
+    if (api.saveBrandKit && (dom.brandNameInput.value.trim() || dom.brandTaglineInput.value.trim())) {
+      await api.saveBrandKit({
+        productName: dom.brandNameInput.value.trim() || 'Aura',
+        tagline: dom.brandTaglineInput.value.trim()
+      });
+    }
     const saved = await api.saveConfig(payload);
     applyConfigToUi(saved);
     toggleSettings(false);
     showBubble(
       saved.hasApiKey
-        ? `Saved v${saved.version || '4.1'}! AI Assistant + ${saved.model} active.`
-        : `Saved v${saved.version || '4.1'} in Demo Mode. AI Assistant + Core Ethics ON.`
+        ? `Saved v${saved.version || '5.0'}! Auto-Language + Nova Studio + ${saved.model} active.`
+        : `Saved v${saved.version || '5.0'}! Auto-Language AI Assistant + Nova Studio active.`
     );
   });
+
+  if (dom.studioCampaignBtn) {
+    dom.studioCampaignBtn.addEventListener('click', async () => {
+      const productName = dom.brandNameInput.value.trim() || 'Aura';
+      const tagline = dom.brandTaglineInput.value.trim();
+      if (api.saveBrandKit) await api.saveBrandKit({ productName, tagline });
+      const res = await api.createCampaign({ productName, goal: `Launch ${productName}` });
+      toggleSettings(false);
+      showBubble(res && res.ok ? `Nova built your "${productName}" campaign kit & opened the folder!` : (res.error || 'Campaign failed.'), '', 'Marketing');
+      orb.spawnPulse(0.85);
+    });
+  }
+
+  const runVideoStudio = async (aspect) => {
+    const productName = dom.brandNameInput.value.trim() || 'Aura';
+    const tagline = dom.brandTaglineInput.value.trim();
+    if (api.saveBrandKit) await api.saveBrandKit({ productName, tagline });
+    const res = await api.generatePromoVideo({ title: productName, goal: tagline || `Launch ${productName}`, aspect });
+    toggleSettings(false);
+    showBubble(
+      res && res.ok
+        ? `Opened ${aspect} Promo Video Studio (${res.durationSec.toFixed(0)}s)! Click "Record & Download Video" to save your clip free.`
+        : (res.error || 'Video studio failed.'),
+      '',
+      'Video Studio'
+    );
+    orb.spawnPulse(0.9);
+  };
+  if (dom.studioReelBtn) dom.studioReelBtn.addEventListener('click', () => runVideoStudio('9:16'));
+  if (dom.studioLaunchBtn) dom.studioLaunchBtn.addEventListener('click', () => runVideoStudio('16:9'));
+
+  if (dom.licenseActivateBtn) {
+    dom.licenseActivateBtn.addEventListener('click', async () => {
+      const key = dom.licenseKeyInput.value.trim();
+      const res = await api.activateLicense(key);
+      if (res && res.license && dom.licenseBadge) {
+        dom.licenseBadge.textContent = res.valid ? 'Pro Active' : 'Preview Pro';
+        dom.licenseBadge.title = res.license.label || '';
+      }
+      showBubble(res && res.valid ? `Pro License activated! Thank you for supporting Aura.` : (res.reason || 'Could not verify license key.'), '', 'License');
+    });
+  }
 
   if (dom.assistantChips) {
     dom.assistantChips.addEventListener('click', (event) => {

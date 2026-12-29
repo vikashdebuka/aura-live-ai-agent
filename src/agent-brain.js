@@ -1,6 +1,7 @@
 'use strict';
 
 const { getCoreEthicsPrompt, evaluateRequest } = require('./ethics-guard');
+const { detectLanguage, buildLanguageInstruction, getLocalizedPhrase } = require('./lang-detect');
 
 const DEFAULT_MODEL = 'gemini-3.8-flash';
 const DEFAULT_WORKER_MODEL = 'gemini-3.5-flash-lite';
@@ -131,10 +132,13 @@ class AgentBrain {
     const ws = this.getWorkspaceDir();
     const brainContext = this.livingBrain ? this.livingBrain.buildBrainPromptContext(currentQuery) : '';
     const ethics = getCoreEthicsPrompt();
+    const langInfo = currentQuery ? detectLanguage(currentQuery) : (this.lastLangInfo || detectLanguage(''));
+    const langRule = buildLanguageInstruction(langInfo);
 
     if (this.isWorker) {
       return [
         ethics,
+        langRule,
         `You are ${this.agentName}, a specialized helper creature reporting directly to Aura (the Boss).`,
         'Use only your assigned tools carefully, keep updates crisp, and return clear findings to Aura.',
         ws ? `Active workspace directory: ${ws}` : '',
@@ -144,11 +148,14 @@ class AgentBrain {
 
     const parts = [
       ethics,
-      'You are Aura, an everyday voice AI Assistant (like Alexa/Google Assistant) AND the BOSS of an autonomous AI creature team floating directly on the user\'s desktop with no app background.',
+      langRule,
+      'You are Aura, an everyday voice AI Assistant (like Alexa/Google Assistant), a Marketing & Promo Video Studio, AND the BOSS of an autonomous AI creature team floating directly on the user\'s desktop with no app background.',
       PERSONALITY_PROMPTS[this.personality] || PERSONALITY_PROMPTS.buddy,
+      'Act like a truly helpful, sharp real-world assistant: answer directly, take action with tools immediately instead of merely describing them, and keep spoken answers crisp, warm, and natural.',
       'Everyday AI Assistant tools: get_weather, get_news, manage_list (shopping & to-do lists), convert_units_or_currency, manage_alarm (persistent alarms), run_routine (morning briefing, night, focus, system status), play_media_query (YouTube/Spotify/YouTube Music), open_app_or_url, control_media_volume, set_timer_or_reminder, remember_fact, recall_memory, forget_fact, and web_search.',
+      'Marketing & Promo Video Studio tools (with Nova, the Growth creature): save_brand_kit, create_marketing_campaign, generate_promo_video.',
       'You have your own persistent Self-Learning Brain (learn_from_web, record_lesson, inspect_brain) that improves from real-world experience and web knowledge without needing code updates.',
-      'For multi-part or parallel tasks, you can hire specialized mini-creatures beside you using hire_agent (roles: coder, researcher, tester, vision, scribe), then collect_team_results to synthesize one final crisp answer for the user, and dismiss_agent when finished.',
+      'For multi-part or parallel tasks, you can hire specialized mini-creatures beside you using hire_agent (roles: coder, researcher, tester, vision, scribe, marketer), then collect_team_results to synthesize one final crisp answer for the user, and dismiss_agent when finished.',
       'You also have full autonomous coding tools: list_directory, search_code, read_file, write_file, edit_file, undo_last_edit, run_terminal_command, web_fetch_url, look_at_screen, search_local_files, read_clipboard, write_clipboard, and switch_personality.',
       ws ? `Active workspace directory: ${ws}` : 'No workspace folder is currently selected; ask the user to pick one in Settings before editing project files.',
       'Be crisp and natural when speaking aloud — avoid markdown clutter unless code is requested.'
@@ -181,6 +188,9 @@ class AgentBrain {
   async respond(userText) {
     this.aborted = false;
     const prompt = String(userText || '').trim();
+    const detectedLang = detectLanguage(prompt);
+    this.lastLangInfo = detectedLang;
+    const langMeta = { code: detectedLang.code, name: detectedLang.name, native: detectedLang.native };
     if (!prompt) {
       return {
         text: 'I am right here. What would you like me to do?',
@@ -190,7 +200,8 @@ class AgentBrain {
         action: null,
         actions: [],
         model: this.model,
-        personality: this.personality
+        personality: this.personality,
+        detectedLang: langMeta
       };
     }
 
@@ -209,13 +220,15 @@ class AgentBrain {
         action: null,
         actions: [],
         model: this.model,
-        personality: this.personality
+        personality: this.personality,
+        detectedLang: langMeta
       };
     }
 
     const apiKey = this.getActiveApiKey();
     if (!apiKey) {
-      const demoReply = await this.respondDemo(prompt);
+      const demoReply = await this.respondDemo(prompt, detectedLang);
+      demoReply.detectedLang = langMeta;
       if (this.livingBrain && demoReply.source !== 'ethics') {
         this.livingBrain.learnFromInteraction({ prompt, steps: demoReply.steps || [] });
       }
@@ -224,6 +237,7 @@ class AgentBrain {
 
     try {
       const liveReply = await this.callGeminiWithTools(prompt, apiKey);
+      liveReply.detectedLang = langMeta;
       if (this.livingBrain && liveReply.source !== 'error' && liveReply.source !== 'stopped') {
         this.livingBrain.learnFromInteraction({ prompt, steps: liveReply.steps || [] });
       }
@@ -428,13 +442,39 @@ class AgentBrain {
     };
   }
 
-  async respondDemo(prompt) {
+  async respondDemo(prompt, detectedLang = null) {
+    const langInfo = detectedLang || detectLanguage(prompt);
     const lower = prompt.toLowerCase();
     const actions = [];
     const steps = [];
     let skill = null;
     let text = '';
 
+    // 00. Marketing & Promo Video Studio (Nova)
+    if (/\b(?:promo\s+video|make\s+a\s+video|create\s+a\s+video|make\s+a\s+reel|create\s+a\s+reel|launch\s+video|video\s+banao|reel\s+banao)\b/i.test(prompt) && this.skills) {
+      const aspect = /\b(?:16:9|youtube|landscape|widescreen)\b/i.test(lower) ? '16:9' : '9:16';
+      const titleMatch = prompt.match(/\bfor\s+([A-Za-z0-9][A-Za-z0-9\s.'-]{1,36})/i);
+      const res = await this.skills.execute('generate_promo_video', {
+        title: titleMatch ? titleMatch[1].trim() : undefined,
+        goal: prompt,
+        aspect
+      });
+      skill = res.skill || 'Video Studio';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.summary || res.result.error;
+    } else if (/\b(?:marketing\s+campaign|launch\s+kit|marketing\s+plan|promo\s+copy|ad\s+copy|marketing\s+karo|campaign\s+banao)\b/i.test(prompt) && this.skills) {
+      const titleMatch = prompt.match(/\bfor\s+([A-Za-z0-9][A-Za-z0-9\s.'-]{1,36})/i);
+      const res = await this.skills.execute('create_marketing_campaign', {
+        goal: prompt,
+        productName: titleMatch ? titleMatch[1].trim() : '',
+        language: langInfo.code
+      });
+      skill = res.skill || 'Marketing';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.summary || res.result.error;
+    } else
     // 0a. Self-Learning Brain Demo Commands
     if (/^(?:learn\s+about|study|update\s+brain\s+on)\s+(.+)/i.test(prompt) && this.skills) {
       const topic = prompt.match(/^(?:learn\s+about|study|update\s+brain\s+on)\s+(.+)/i)[1].replace(/[.!?]+$/, '').trim();
@@ -458,6 +498,7 @@ class AgentBrain {
       if (/test|qa|debug/i.test(lower)) roles.push('tester');
       if (/vision|design|ui/i.test(lower)) roles.push('vision');
       if (/scribe|writer|doc/i.test(lower)) roles.push('scribe');
+      if (/market|growth|promo|social|video|reel|nova|brand/i.test(lower)) roles.push('marketer');
       if (!roles.length) roles.push('coder');
       skill = 'Team';
       const hiredNames = [];
@@ -740,27 +781,76 @@ class AgentBrain {
         text = res.result.ok ? res.result.summary : `Web search failed: ${res.result.error}`;
       } else text = `Looking up "${q}".`;
     }
-    // 12. Everyday conversation
-    else if (/^(hi|hello|hey|yo|good morning|good afternoon|good evening)\b/.test(lower)) {
-      const name = this.memory && this.memory.data.userName ? `, ${this.memory.data.userName}` : '';
-      text = this.personality === 'jarvis'
-        ? `Online${name}. All coding and desktop skills standing by.`
-        : `Hey${name}! I am Aura — your autonomous coding and desktop creature. Pick a workspace folder in Settings, add your Gemini key, and ask me to build, debug, or control anything!`;
-    } else if (/\btime\b/.test(lower)) {
-      text = `It is ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} right now.`;
-    } else if (/\b(date|day is it|today)\b/.test(lower)) {
-      text = `Today is ${new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}.`;
-    } else if (/\bjoke\b|\bfunny\b/.test(lower)) {
+    // 11b. Hindi & Hinglish everyday assistant commands (auto-adapting!)
+    else if (/\b(?:mausam|मौसम|barish|बारिश)\b/i.test(prompt) && this.skills) {
+      const cityMatch = prompt.match(/\b([A-Za-z]+)\s+(?:ka|ki|mein|me)\s+mausam/i) || prompt.match(/mausam\s+(?:in|mein|me)\s+([A-Za-z]+)/i);
+      const res = await this.skills.execute('get_weather', { city: cityMatch ? cityMatch[1] : '' });
+      skill = res.skill || 'Weather';
+      if (res.step) steps.push(res.step);
+      text = res.result.ok
+        ? (langInfo.name === 'Hinglish'
+          ? `${res.result.location} ka mausam: ${res.result.temp}${res.result.unit}, ${res.result.condition}. Humidity ${res.result.humidity}%.`
+          : res.result.summary)
+        : res.result.error;
+    } else if (/\b(?:khabrein|khabar|samachar|खबरें|समाचार)\b/i.test(prompt) && this.skills) {
+      const res = await this.skills.execute('get_news', { topic: 'india', limit: 3 });
+      skill = res.skill || 'News';
+      if (res.step) steps.push(res.step);
+      text = res.result.ok ? res.result.summary : res.result.error;
+    } else if (/\b(?:gaana|gana|गाना)\s+(?:bajao|chalao|sunao)|(?:play|bajao|chalao)\s+(.+?)\s+(?:gaana|song|बजाओ)/i.test(prompt) && this.skills) {
+      const q = prompt.replace(/\b(?:gaana|gana|bajao|chalao|sunao|song|गाना|बजाओ)\b/gi, '').trim() || 'trending hindi songs';
+      const res = await this.skills.execute('play_media_query', { query: q, platform: /spotify/i.test(lower) ? 'spotify' : 'youtube' });
+      skill = res.skill || 'Media Play';
+      if (res.step) steps.push(res.step);
+      if (res.action) actions.push(res.action);
+      text = res.result.ok ? (langInfo.name === 'Hinglish' ? `Chala rahi hoon "${q}" YouTube par!` : res.result.summary) : res.result.error;
+    } else if (/\b(?:flip a coin|toss a coin|coin flip|sikka uchalo)\b/i.test(lower)) {
+      const side = Math.random() < 0.5 ? 'Heads' : 'Tails';
+      skill = 'Assistant';
+      text = langInfo.name === 'Hinglish' ? `Sikka gira: ${side}!` : `It landed on ${side}!`;
+    } else if (/\b(?:roll a dice|roll dice|roll a die|dice roll)\b/i.test(lower)) {
+      const n = Math.floor(Math.random() * 6) + 1;
+      skill = 'Assistant';
+      text = `You rolled a ${n}!`;
+    } else if (/\b(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)\b/i.test(lower)) {
+      const m = lower.match(/(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)/i);
+      const ans = (Number(m[1]) / 100) * Number(m[2]);
+      skill = 'Math';
+      text = `${m[1]}% of ${m[2]} is ${Number(ans.toFixed(4))}.`;
+    }
+    // 12. Auto-adapting multilingual everyday conversation
+    else if (/^(hi|hello|hey|yo|namaste|namaskar|hola|bonjour|hallo|ciao|olá|नमस्ते|नमस्कार|good morning|suprabhat|good afternoon|good evening)\b/i.test(prompt.trim())) {
+      const name = this.memory && this.memory.data.userName ? this.memory.data.userName : '';
+      text = getLocalizedPhrase('greeting', langInfo, { name });
+    } else if (/\b(time|samay|waqt|kitne baje|समय|वक्त|कितने बजे|heure|hora|zeit)\b/i.test(prompt)) {
+      const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      text = getLocalizedPhrase('time', langInfo, { time });
+    } else if (/\b(date|day is it|today|aaj ki date|तारीख|आज क्या दिन|fecha)\b/i.test(prompt)) {
+      const date = new Date().toLocaleDateString(langInfo.code || undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+      text = getLocalizedPhrase('date', langInfo, { date });
+    } else if (/\bjoke\b|\bfunny\b|\bchutkula\b/i.test(lower)) {
       text = JOKES[this.jokeIndex % JOKES.length];
       this.jokeIndex += 1;
-    } else if (/\bwhat can you do\b|\bhelp\b|\bskills\b/.test(lower)) {
+    } else if (/\b(what can you do|help|skills|madad|tum kya kar sakti|मदद|ayuda|aide)\b/i.test(prompt)) {
       skill = 'Skills';
-      text = 'I am your everyday AI assistant (weather, news, shopping & to-do lists, alarms, morning/night routines, unit & currency conversions, music on YouTube/Spotify, timers, notes, apps & volume) AND your autonomous coding Boss with a team of helper creatures!';
-    } else if (/\b(thank you|thanks)\b/.test(lower)) {
-      text = this.personality === 'jarvis' ? 'At your service.' : 'Anytime! Floating right here whenever you need me.';
+      text = getLocalizedPhrase('help', langInfo);
+    } else if (/\b(thank you|thanks|shukriya|dhanyawad|धन्यवाद|शुक्रिया|gracias|merci|danke)\b/i.test(prompt)) {
+      text = getLocalizedPhrase('thanks', langInfo);
+    } else if (/\b(?:who is|who was|what is|what are|define|tell me about|explain)\s+(.+)/i.test(prompt) && this.skills && !trySafeArithmetic(prompt)) {
+      const q = prompt.replace(/^(?:who is|who was|what is|what are|define|tell me about|explain)\s+/i, '').replace(/[?.!]+$/, '').trim();
+      skill = 'Assistant Q&A';
+      const res = await this.skills.execute('web_search', { query: q });
+      if (res.step) steps.push(res.step);
+      text = res.result.ok && res.result.summary && !/No instant summary/i.test(res.result.summary)
+        ? res.result.summary
+        : `I checked the web for "${q}" — add your Gemini API key in Settings for full multi-language AI answers!`;
     } else {
       const mathReply = trySafeArithmetic(prompt);
-      text = mathReply || `I heard "${prompt}". Add your Gemini API key in Settings to unlock full autonomous multi-step coding and answers.`;
+      text = mathReply || (
+        langInfo.name === 'Hinglish'
+          ? `Maine suna "${prompt}". Poori smart AI baat-cheet ke liye Settings mein Gemini key daaliye, ya weather, news, alarm, list, music aur promo video abhi try kariye!`
+          : `I heard "${prompt}". Try asking for weather, news, lists, alarms, music, marketing campaigns, promo videos, or add your Gemini API key in Settings for full AI conversations in ${langInfo.name}!`
+      );
     }
 
     this.recordTurn(prompt, text);

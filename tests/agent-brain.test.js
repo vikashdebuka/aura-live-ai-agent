@@ -11,7 +11,10 @@ const { AuditLog } = require('../src/audit-log');
 const { CharacterRefsStore } = require('../src/character-refs');
 const { CheckpointStore } = require('../src/checkpoints');
 const { evaluateRequest, evaluateCommand, evaluateLearningEntry, getCoreEthicsPrompt } = require('../src/ethics-guard');
+const { detectLanguage, buildLanguageInstruction } = require('../src/lang-detect');
+const { signLicenseKey, verifyLicenseKey, getLicenseSummary } = require('../src/license-guard');
 const { LivingBrain } = require('../src/living-brain');
+const { MarketingStudio } = require('../src/marketing-studio');
 const { MemoryStore } = require('../src/memory-store');
 const { decodeSecret, encodeSecret, maskApiKey } = require('../src/secret-store');
 const { createSkillExecutor, normalizeUrl } = require('../src/skills');
@@ -405,9 +408,58 @@ async function runTests() {
   assert.strictEqual(presetReloaded.getPublicForRole('boss').stylePreset, 'human');
   assert.strictEqual(presetReloaded.getPublicForRole('tester').stylePreset, 'dragon');
 
+  // 16. v5.0 Auto-Adapting Multilingual + Nova Marketing & Video Studio + Offline Ed25519 License
+  assert.strictEqual(detectLanguage('नमस्ते, मौसम कैसा है?').code, 'hi-IN');
+  assert.strictEqual(detectLanguage('namaste bhai mausam kaisa hai').name, 'Hinglish');
+  assert.strictEqual(detectLanguage('வணக்கம்').code, 'ta-IN');
+  assert.strictEqual(detectLanguage('নমস্কার').code, 'bn-IN');
+  assert.strictEqual(detectLanguage('Hola buenos días').code, 'es-ES');
+  assert.strictEqual(detectLanguage('Bonjour comment ça va').code, 'fr-FR');
+  assert.strictEqual(detectLanguage('こんにちは').code, 'ja-JP');
+  assert.strictEqual(detectLanguage('مرحبا').code, 'ar-SA');
+  assert.match(buildLanguageInstruction(detectLanguage('नमस्ते')), /Hindi/i);
+
+  // Nova marketer role hiring + Brand Kit + Campaign Kit + Promo Video Studio
+  const studio = new MarketingStudio(path.join(tmpDir, 'studio'));
+  const savedBrand = studio.saveBrandKit({ productName: 'AuraAI', tagline: 'Build & Market by Voice' });
+  assert.strictEqual(savedBrand.productName, 'AuraAI');
+  const camp = studio.buildCampaignKit({ goal: 'Launch v5.0', language: 'hi' });
+  assert.strictEqual(camp.ok, true);
+  assert.ok(fs.existsSync(camp.savedPath));
+  assert.ok(camp.campaign.hooks.length >= 3);
+  const vid = studio.generatePromoVideoStudio({ title: 'AuraAI', aspect: '9:16' });
+  assert.strictEqual(vid.ok, true);
+  assert.strictEqual(vid.aspect, '9:16');
+  assert.ok(fs.existsSync(vid.studioPath));
+  assert.match(vid.html, /MediaRecorder/);
+
+  // Nova crew role
+  const novaHire = team.hireAgent({ role: 'marketer', task: 'Build launch campaign', isDemo: true });
+  assert.strictEqual(novaHire.ok, true);
+  assert.strictEqual(novaHire.worker.name, 'Nova');
+
+  // Hinglish assistant response auto-adapts language metadata!
+  const hiReply = await demoBrain.respond('namaste');
+  assert.strictEqual(hiReply.detectedLang.code, 'hi-IN');
+  assert.match(hiReply.text, /Namaste/i);
+  const pctReply = await demoBrain.respond('what is 15% of 2000');
+  assert.match(pctReply.text, /300/);
+  const coinReply = await demoBrain.respond('flip a coin');
+  assert.match(coinReply.text, /Heads|Tails/);
+
+  // Offline Ed25519 Pro License signing & tamper check
+  const crypto = require('crypto');
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pubPem = publicKey.export({ type: 'spki', format: 'pem' });
+  const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const validKey = signLicenseKey({ email: 'founder@example.com', tier: 'pro' }, privPem);
+  assert.strictEqual(verifyLicenseKey(validKey, pubPem).valid, true);
+  assert.strictEqual(verifyLicenseKey(validKey + 'x', pubPem).valid, false);
+  assert.strictEqual(getLicenseSummary('').proUnlocked, true);
+
   if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('All Aura v4.2 Continuous Chat, 5 Character Looks, Everyday AI Assistant, Gemini 3.8/4, Security, Brain, Ethics & Team tests passed!');
+  console.log('All Aura v5.0 Auto-Language, Hindi/Hinglish, Nova Marketing & Video Studio, Ed25519 License, Continuous Chat, 5 Looks, Assistant & Team tests passed!');
 }
 
 runTests().catch((err) => {

@@ -131,6 +131,14 @@
       accent: [194, 223, 255],
       earInner: [212, 234, 255],
       glow: [172, 210, 252]
+    },
+    marketer: {
+      bodyTop: [255, 244, 238],
+      bodyMid: [255, 168, 132],
+      bodyBot: [212, 78, 42],
+      accent: [255, 123, 84],
+      earInner: [255, 186, 152],
+      glow: [255, 123, 84]
     }
   };
 
@@ -1402,6 +1410,26 @@
         ctx.moveTo(0, 12);
         ctx.lineTo(0, -11);
         ctx.stroke();
+        ctx.restore();
+      } else if (this.role === 'marketer') {
+        ctx.save();
+        ctx.translate(39, -16 + Math.sin(this.phase * 4.2) * 2.5);
+        ctx.rotate(-0.25);
+        ctx.fillStyle = '#ff7b54';
+        ctx.strokeStyle = '#7d2810';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(-8, -3);
+        ctx.lineTo(8, -9);
+        ctx.lineTo(8, 9);
+        ctx.lineTo(-8, 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffd55c';
+        ctx.beginPath();
+        ctx.arc(10, 0, 2.6, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
 

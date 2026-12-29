@@ -455,6 +455,48 @@ const SKILL_DECLARATIONS = [
     name: 'inspect_brain',
     description: 'Inspect Aura\'s Living Brain statistics (lessons learned, web knowledge entries, playbooks, and ethics blocks).',
     parameters: { type: 'OBJECT', properties: {} }
+  },
+  // --- Marketing, Growth & Hybrid Video Studio (Nova) ---
+  {
+    name: 'save_brand_kit',
+    description: 'Save or update the user\'s Brand Kit (productName, tagline, audience, primaryColor, secondaryColor, website, cta, tone) used by Nova for marketing campaigns and promo videos.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        productName: { type: 'STRING', description: 'Brand or product name.' },
+        tagline: { type: 'STRING', description: 'Short punchy tagline.' },
+        audience: { type: 'STRING', description: 'Target audience.' },
+        primaryColor: { type: 'STRING', description: 'Hex color like #38e8ff.' },
+        secondaryColor: { type: 'STRING', description: 'Hex color like #7c3aed.' },
+        website: { type: 'STRING', description: 'Website or download URL.' },
+        cta: { type: 'STRING', description: 'Call to action like "Try Free Today".' }
+      }
+    }
+  },
+  {
+    name: 'create_marketing_campaign',
+    description: 'Create a complete marketing launch kit (viral hooks, 16s Reel/Short script, X thread, LinkedIn post, Instagram caption + hashtags, landing hero copy, SEO metadata) and save it locally.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        goal: { type: 'STRING', description: 'Campaign goal (e.g. "Launch Aura v5.0").' },
+        productName: { type: 'STRING', description: 'Optional override for product name.' },
+        audience: { type: 'STRING', description: 'Optional override for target audience.' },
+        language: { type: 'STRING', description: 'Optional language code like "en" or "hi".' }
+      }
+    }
+  },
+  {
+    name: 'generate_promo_video',
+    description: 'Generate a local animated Promo Video Studio HTML5 file (9:16 Reel/Short or 16:9 Launch video) with kinetic captions, Brand Kit colors, and one-click WebM download — zero API cost!',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Product or campaign title.' },
+        goal: { type: 'STRING', description: 'Video message/goal.' },
+        aspect: { type: 'STRING', description: 'One of: 9:16 (Reel/Short) or 16:9 (YouTube/Launch).' }
+      }
+    }
   }
 ];
 
@@ -667,6 +709,7 @@ function runProcessCapture(cmd, args = [], timeoutMs = 8000) {
 function createSkillExecutor(adapters = {}) {
   const memory = adapters.memory;
   const livingBrain = adapters.livingBrain || null;
+  const marketingStudio = adapters.marketingStudio || null;
   const checkpoints = adapters.checkpoints || null;
   const teamManager = adapters.teamManager || null;
   const ownerId = adapters.ownerId || 'boss';
@@ -1354,6 +1397,54 @@ function createSkillExecutor(adapters = {}) {
       case 'inspect_brain': {
         if (!livingBrain) return { result: { ok: false, error: 'Living Brain unavailable.' }, skill: 'Brain', action: null };
         return { result: { ok: true, stats: livingBrain.getStats() }, skill: 'Brain', step: 'Inspected Living Brain', action: null };
+      }
+
+      case 'save_brand_kit': {
+        if (!marketingStudio) return { result: { ok: false, error: 'Marketing Studio unavailable.' }, skill: 'Brand Kit', action: null };
+        const saved = marketingStudio.saveBrandKit(args || {});
+        return {
+          result: { ok: true, brand: saved, summary: `Saved Brand Kit for ${saved.productName}!` },
+          skill: 'Brand Kit',
+          step: `Updated Brand Kit: ${saved.productName}`,
+          action: null
+        };
+      }
+
+      case 'create_marketing_campaign': {
+        if (!marketingStudio) return { result: { ok: false, error: 'Marketing Studio unavailable.' }, skill: 'Marketing', action: null };
+        const built = marketingStudio.buildCampaignKit(args || {});
+        const c = built.campaign;
+        return {
+          result: {
+            ok: true,
+            campaign: c,
+            savedPath: built.savedPath,
+            summary: `Nova built your "${c.productName}" launch kit! Hook: "${c.hooks[0]}" — plus a 16s Reel script, X thread, LinkedIn post, Instagram caption, landing hero & SEO tags${built.savedPath ? ` (saved locally)` : ''}.`
+          },
+          skill: 'Marketing',
+          step: `Created campaign kit for ${c.productName}`,
+          action: built.savedPath ? { type: 'open_path', path: path.dirname(built.savedPath) } : null
+        };
+      }
+
+      case 'generate_promo_video': {
+        if (!marketingStudio) return { result: { ok: false, error: 'Video Studio unavailable.' }, skill: 'Video Studio', action: null };
+        const vid = marketingStudio.generatePromoVideoStudio(args || {});
+        if (vid.studioPath) {
+          await openExternal(`file://${vid.studioPath}`).catch(() => {});
+        }
+        return {
+          result: {
+            ok: true,
+            aspect: vid.aspect,
+            durationSec: vid.durationSec,
+            studioPath: vid.studioPath,
+            summary: `Created your ${vid.aspect} ${vid.durationSec.toFixed(0)}s promo video studio for ${vid.product}! Click "Record & Download Video" in the opened studio to save your clip for free.`
+          },
+          skill: 'Video Studio',
+          step: `Built ${vid.aspect} promo video (${vid.durationSec.toFixed(0)}s)`,
+          action: vid.studioPath ? { type: 'opened', target: vid.studioPath } : null
+        };
       }
 
       default:

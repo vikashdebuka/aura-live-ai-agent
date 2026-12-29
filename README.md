@@ -1,6 +1,13 @@
-# Aura v4.2 — Continuous Hands-Free Chat + 5 Character Looks
+# Aura v5.0 — Auto-Adapting AI Co-Founder, Marketing & Video Studio
 
-Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion & **everyday voice AI assistant (like Alexa / Google Assistant)**. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, keeps chatting **hands-free without pressing the mic button**, lets you pick from **5 animated character looks (`Spirit`, `Human`, `Animal`, `Robot`, `Dragon`) or upload any custom reference image per character**, hires helper creatures in parallel, **continuously learns from real-world experience and the web**, and protects every action with an **immutable Core Ethics Shield**.
+Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion — **everyday voice AI assistant, Marketing & Promo Video Studio (Nova), and Autonomous Boss Creature Team** in one app with **no app background**.
+
+## What's New in v5.0
+- **Auto-Adapting All Languages (`src/lang-detect.js`):** Start speaking or typing in **Hindi (हिन्दी or Hinglish), Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Spanish, French, German, Arabic, Russian, Japanese, Korean, Chinese, Portuguese, Italian, Turkish, Indonesian, or English** — Aura automatically detects your language, adapts her reply, **switches her TTS voice**, and updates her listening locale on the fly!
+- **Smarter Real-World Assistant Mode:** Native Hindi/Hinglish commands (*"namaste"*, *"mausam kaisa hai"*, *"khabrein"*, *"gaana bajao"*, *"ruko"*), instant math percentages (`15% of 2000`), coin flip, dice roll, and live factual Q&A (`who is…` / `what is…`) even in Demo Mode.
+- **Nova — 6th Creature Role (Growth & Marketing Lead):** Hire **Nova** alongside Aura (`hire a marketer` / `hire nova`) to generate launch plans, viral hooks, 16s Reel scripts, X threads, LinkedIn posts, Instagram captions, landing hero copy, and SEO tags — saved right to your local **Brand Kit**.
+- **Hybrid Promo Video Studio (`src/marketing-studio.js`):** Zero-cost local HTML5 **9:16 Reel/Short** & **16:9 Launch Video** renderer with kinetic captions, Brand Kit colors, and one-click `.webm` video download (plus optional Veo/Gemini AI B-roll clip hook).
+- **Offline Ed25519 Pro License System (`src/license-guard.js`):** Ready for Phase 1 **one-time Pro sales with ₹0 server bills** (all features unlocked in preview build while testing!).
 
 ## What's New in v4.2
 - **Continuous Hands-Free Chat (ON by default):** No need to press the mic button between turns! Aura starts listening automatically after greeting, keeps listening quietly through pauses (no `no-speech` error flashes), and resumes listening after every reply. Say **"stop listening"**, **"go to sleep"**, or **"bye aura"** (or hit `⏹ Stop` / `Esc` / Mic) anytime to pause.

@@ -28,7 +28,9 @@
       this.continuousChat = false;
       this.rate = 1.0;
       this.voiceName = '';
-      this.lang = 'en-IN';
+      this.lang = 'auto';
+      this.activeLang = 'en-IN';
+      this.autoAdaptLang = true;
 
       this.mediaStream = null;
       this.audioContext = null;
@@ -59,19 +61,46 @@
         this.rate = Math.max(0.7, Math.min(1.5, rate));
       }
       if (typeof voiceName === 'string') this.voiceName = voiceName;
-      if (typeof lang === 'string' && lang.trim()) this.lang = lang.trim();
+      if (typeof lang === 'string' && lang.trim()) {
+        this.lang = lang.trim();
+        this.autoAdaptLang = this.lang === 'auto';
+        if (!this.autoAdaptLang) this.activeLang = this.lang;
+      }
       if (typeof continuousChat === 'boolean') this.continuousChat = continuousChat;
       if (this.muted) {
         this.stopSpeaking();
       }
     }
 
-    pickVoice() {
+    setActiveLang(bcp47) {
+      if (typeof bcp47 === 'string' && bcp47.trim() && bcp47 !== 'auto') {
+        this.activeLang = bcp47.trim();
+      }
+    }
+
+    getRecognitionLang() {
+      return this.lang === 'auto' ? (this.activeLang || 'en-IN') : this.lang;
+    }
+
+    pickVoice(targetLang = '') {
       if (!this.voices.length) this.loadVoices();
+      const wanted = String(targetLang || (this.autoAdaptLang ? this.activeLang : this.lang) || 'en-IN').toLowerCase();
+      const wantedPrefix = wanted.split('-')[0];
+
+      // Auto-pick native voice matching detected language when auto-adapting (unless English uses user's explicit voice)
+      if (this.autoAdaptLang && wantedPrefix && wantedPrefix !== 'en') {
+        const exact = this.voices.find((v) => String(v.lang || '').toLowerCase() === wanted);
+        if (exact) return exact;
+        const prefixMatch = this.voices.find((v) => String(v.lang || '').toLowerCase().startsWith(wantedPrefix));
+        if (prefixMatch) return prefixMatch;
+      }
+
       if (this.voiceName) {
         const chosen = this.voices.find((v) => v.name === this.voiceName);
         if (chosen) return chosen;
       }
+      const exactLocale = this.voices.find((v) => String(v.lang || '').toLowerCase() === wanted);
+      if (exactLocale) return exactLocale;
       for (const pattern of PREFERRED_VOICE_PATTERNS) {
         const match = this.voices.find((v) => pattern.test(v.name) && /^en/i.test(v.lang));
         if (match) return match;
@@ -79,7 +108,7 @@
       return this.voices.find((v) => /^en/i.test(v.lang)) || this.voices[0] || null;
     }
 
-    speak(text) {
+    speak(text, targetLang = '') {
       const content = String(text || '').trim();
       if (!content || this.muted || !this.ttsSupported) {
         return Promise.resolve();
@@ -90,8 +119,10 @@
 
       return new Promise((resolve) => {
         const utterance = new SpeechSynthesisUtterance(content);
-        const voice = this.pickVoice();
+        const langToUse = targetLang || (this.autoAdaptLang ? this.activeLang : this.lang) || 'en-IN';
+        const voice = this.pickVoice(langToUse);
         if (voice) utterance.voice = voice;
+        utterance.lang = (voice && voice.lang) || langToUse;
         utterance.rate = this.rate;
         utterance.pitch = 1.03;
 
@@ -192,7 +223,7 @@
 
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       const recognition = new SpeechRec();
-      recognition.lang = this.lang || 'en-IN';
+      recognition.lang = this.getRecognitionLang();
       recognition.interimResults = true;
       recognition.continuous = false;
       recognition.maxAlternatives = 1;
@@ -325,7 +356,7 @@
 
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       const rec = new SpeechRec();
-      rec.lang = this.lang || 'en-IN';
+      rec.lang = this.getRecognitionLang();
       rec.interimResults = true;
       rec.continuous = true;
 

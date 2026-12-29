@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const VALID_ROLES = Object.freeze(['boss', 'coder', 'researcher', 'tester', 'vision', 'scribe']);
+const VALID_ROLES = Object.freeze(['boss', 'coder', 'researcher', 'tester', 'vision', 'scribe', 'marketer']);
 const VALID_STYLE_PRESETS = Object.freeze(['spirit', 'human', 'animal', 'robot', 'dragon']);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MIME_BY_EXT = {

@@ -26,7 +26,9 @@ const { AuditLog } = require('./src/audit-log');
 const { CharacterRefsStore } = require('./src/character-refs');
 const { CheckpointStore } = require('./src/checkpoints');
 const { evaluateCommand } = require('./src/ethics-guard');
+const { getLicenseSummary, verifyLicenseKey } = require('./src/license-guard');
 const { LivingBrain } = require('./src/living-brain');
+const { MarketingStudio } = require('./src/marketing-studio');
 const { MemoryStore } = require('./src/memory-store');
 const { decodeSecret, encodeSecret, maskApiKey } = require('./src/secret-store');
 const { createSkillExecutor } = require('./src/skills');
@@ -44,6 +46,7 @@ const WEB_LEARN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const DEFAULT_CONFIG = {
   apiKey: '',
+  licenseKey: '',
   model: DEFAULT_MODEL,
   workerModel: DEFAULT_WORKER_MODEL,
   personality: 'buddy',
@@ -51,7 +54,7 @@ const DEFAULT_CONFIG = {
   autoEditWorkspace: false,
   wakeWordEnabled: false,
   followUpMode: true,
-  sttLang: 'en-IN',
+  sttLang: 'auto',
   defaultCity: '',
   autoLearnWeb: true,
   autoCheckUpdates: true,
@@ -74,6 +77,7 @@ let isQuitting = false;
 let lastToggleAt = 0;
 let memory = null;
 let livingBrain = null;
+let marketingStudio = null;
 let characterRefs = null;
 let checkpoints = null;
 let auditLog = null;
@@ -87,6 +91,7 @@ const helperWindows = new Map();
 function getConfigPath() { return path.join(app.getPath('userData'), 'config.json'); }
 function getMemoryPath() { return path.join(app.getPath('userData'), 'memory.json'); }
 function getBrainPath() { return path.join(app.getPath('userData'), 'brain.json'); }
+function getStudioDir() { return path.join(app.getPath('userData'), 'studio'); }
 function getAuditPath() { return path.join(app.getPath('userData'), 'audit.jsonl'); }
 function getCharacterRefsDir() { return path.join(app.getPath('userData'), 'character-refs'); }
 
@@ -242,6 +247,7 @@ function createScopedSkills({ ownerId, ownerName, allowedTools }) {
   return createSkillExecutor({
     memory,
     livingBrain,
+    marketingStudio,
     checkpoints,
     teamManager,
     ownerId,
@@ -265,6 +271,7 @@ function createScopedSkills({ ownerId, ownerName, allowedTools }) {
 function initAgentServices() {
   memory = new MemoryStore(getMemoryPath());
   livingBrain = new LivingBrain(getBrainPath());
+  marketingStudio = new MarketingStudio(getStudioDir());
   characterRefs = new CharacterRefsStore(getCharacterRefsDir());
   checkpoints = new CheckpointStore();
   auditLog = new AuditLog(getAuditPath());
@@ -425,8 +432,10 @@ function getPublicConfig() {
     autoEditWorkspace: Boolean(config.autoEditWorkspace),
     wakeWordEnabled: Boolean(config.wakeWordEnabled),
     followUpMode: Boolean(config.followUpMode),
-    sttLang: config.sttLang || 'en-IN',
+    sttLang: config.sttLang || 'auto',
     defaultCity: config.defaultCity || '',
+    license: getLicenseSummary(config.licenseKey || ''),
+    brandKit: marketingStudio ? marketingStudio.getBrandKit() : null,
     autoLearnWeb: config.autoLearnWeb !== false,
     autoCheckUpdates: config.autoCheckUpdates !== false,
     hideFromScreenShare: Boolean(config.hideFromScreenShare),
@@ -731,6 +740,34 @@ function setupIpc() {
     alarmsCount: memory.listAlarms().length
   } : { userName: '', notes: [], pomodoroCount: 0, totalNotes: 0, todoCount: 0, shoppingCount: 0, alarmsCount: 0 });
   ipcMain.handle('assistant:dismiss-alarm', (_e, id) => ({ ok: memory ? memory.dismissAlarmById(id) : false }));
+  ipcMain.handle('studio:get-brand', () => (marketingStudio ? marketingStudio.getBrandKit() : null));
+  ipcMain.handle('studio:save-brand', (_e, partial) => {
+    const saved = marketingStudio ? marketingStudio.saveBrandKit(partial || {}) : null;
+    if (saved && auditLog) auditLog.record({ actor: 'User', event: 'brand_kit_saved', detail: saved.productName });
+    return { ok: Boolean(saved), brand: saved };
+  });
+  ipcMain.handle('studio:create-campaign', (_e, opts) => {
+    if (!marketingStudio) return { ok: false, error: 'Marketing Studio unavailable.' };
+    const built = marketingStudio.buildCampaignKit(opts || {});
+    if (built.savedPath) shell.showItemInFolder(built.savedPath);
+    if (auditLog) auditLog.record({ actor: 'Nova', event: 'campaign_created', detail: built.campaign.productName });
+    return built;
+  });
+  ipcMain.handle('studio:generate-video', async (_e, opts) => {
+    if (!marketingStudio) return { ok: false, error: 'Video Studio unavailable.' };
+    const vid = marketingStudio.generatePromoVideoStudio(opts || {});
+    if (vid.studioPath) await shell.openExternal(`file://${vid.studioPath}`).catch(() => {});
+    if (auditLog) auditLog.record({ actor: 'Nova', event: 'promo_video_built', detail: `${vid.product} (${vid.aspect})` });
+    return vid;
+  });
+  ipcMain.handle('license:activate', (_e, key) => {
+    const res = verifyLicenseKey(key || '');
+    if (res.valid) {
+      saveConfig({ licenseKey: String(key || '').trim() });
+      if (auditLog) auditLog.record({ actor: 'User', event: 'license_activated', detail: res.tier });
+    }
+    return { ...res, license: getLicenseSummary(res.valid ? String(key || '').trim() : config.licenseKey) };
+  });
   ipcMain.handle('memory:clear', () => { if (memory) memory.clear(); return getPublicConfig(); });
   ipcMain.handle('config:get', () => getPublicConfig());
   ipcMain.handle('config:save', (_e, partial) => saveConfig(partial || {}));
