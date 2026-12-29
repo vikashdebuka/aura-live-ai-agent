@@ -1,7 +1,7 @@
 {
   "name": "aura-live-ai-agent",
-  "version": "4.1.0",
-  "description": "Everyday voice AI Assistant (Alexa-style weather, news, lists, alarms, routines, conversions, Follow-Up Mode) + autonomous Boss AI creature team with Gemini 3.8/4, OS-encrypted keys, Living Brain, and Core Ethics.",
+  "version": "4.2.0",
+  "description": "Hands-free Continuous Chat AI Assistant + 5 animated character looks (Spirit, Human, Animal, Robot, Dragon) + Reference Image Upload + Boss AI creature team.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

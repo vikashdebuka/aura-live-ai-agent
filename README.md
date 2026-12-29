@@ -1,6 +1,15 @@
-# Aura v4.1 — Everyday AI Assistant + Autonomous Boss Creature Team
+# Aura v4.2 — Continuous Hands-Free Chat + 5 Character Looks
 
-Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion & **everyday voice AI assistant (like Alexa / Google Assistant)**. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, answers weather/news/conversions/lists/alarms/routines, plays music, hires helper creatures to work in parallel, lets you **customize each character with your own reference image**, **continuously learns from real-world experience and the web**, and protects every action with an **immutable Core Ethics Shield**.
+Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion & **everyday voice AI assistant (like Alexa / Google Assistant)**. **Aura (wearing a golden crown)** floats directly on your screen with **no app background**, keeps chatting **hands-free without pressing the mic button**, lets you pick from **5 animated character looks (`Spirit`, `Human`, `Animal`, `Robot`, `Dragon`) or upload any custom reference image per character**, hires helper creatures in parallel, **continuously learns from real-world experience and the web**, and protects every action with an **immutable Core Ethics Shield**.
+
+## What's New in v4.2
+- **Continuous Hands-Free Chat (ON by default):** No need to press the mic button between turns! Aura starts listening automatically after greeting, keeps listening quietly through pauses (no `no-speech` error flashes), and resumes listening after every reply. Say **"stop listening"**, **"go to sleep"**, or **"bye aura"** (or hit `⏹ Stop` / `Esc` / Mic) anytime to pause.
+- **4 New Animated Character Looks (5 Total + Reference Images):** Switch independently for **Aura (Boss)** or any helper creature right in **Settings → Character Look** or by voice (*"switch to human look"*, *"look like an animal"*, *"be a robot"*, *"dragon look"*, *"back to spirit"*):
+  - `✨ Spirit` — Original floating sky-spirit creature
+  - `🧑 Human` — Expressive chibi/anime floating companion with hair, glowing headphones, blinking eyes & animated mouth
+  - `🦊 Animal` — Adorable fluffy fox/cat buddy with twitching ears, whiskers & wagging tail
+  - `🤖 Robot` — Sleek glossy pocket bot with glowing OLED visor, LED eyes, audio waveform & hover thrusters
+  - `🐉 Dragon` — Elemental pocket dragon with curved horns, flapping wings & flickering flame tail
 
 ## What's New in v4.1 (Everyday AI Assistant Edition)
 - **Live Weather & Forecast (`get_weather`)** — free Open-Meteo integration (auto-detects location or uses your optional **Default Weather City** in Settings).

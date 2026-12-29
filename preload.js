@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('auraAPI', {
   getAppearances: () => ipcRenderer.invoke('appearance:get-all'),
   pickCharacterImage: (opts) => ipcRenderer.invoke('appearance:pick-image', opts),
   setCharacterMode: (opts) => ipcRenderer.invoke('appearance:set-mode', opts),
+  setCharacterPreset: (opts) => ipcRenderer.invoke('appearance:set-preset', opts),
   matchCharacterStyle: (opts) => ipcRenderer.invoke('appearance:match-style', opts),
   resetCharacterLook: (role) => ipcRenderer.invoke('appearance:reset', role),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),

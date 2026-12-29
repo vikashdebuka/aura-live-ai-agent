@@ -44,6 +44,7 @@
     settingsClose: document.getElementById('settings-close'),
     personalitySelect: document.getElementById('personality-select'),
     lookRoleSelect: document.getElementById('look-role-select'),
+    lookPresetRow: document.getElementById('look-preset-row'),
     lookPreview: document.getElementById('look-preview'),
     lookPickBtn: document.getElementById('look-pick-btn'),
     lookModeBtn: document.getElementById('look-mode-btn'),
@@ -113,6 +114,22 @@
   let pendingApproval = null;
   let idleNapTimeout = null;
   let lastUserPrompt = '';
+  let handsFreePaused = false;
+  let continuousListenTimer = null;
+
+  function canContinuousChat() {
+    return Boolean(currentConfig.followUpMode && !currentConfig.voiceMuted && voice.sttSupported && !handsFreePaused);
+  }
+
+  function scheduleContinuousListen(delayMs = 320) {
+    clearTimeout(continuousListenTimer);
+    if (!canContinuousChat()) return;
+    continuousListenTimer = setTimeout(() => {
+      if (canContinuousChat() && !isBusy && !voice.isSpeaking && !voice.isListening) {
+        voice.startListening();
+      }
+    }, delayMs);
+  }
 
   function scheduleIdleNap() {
     clearTimeout(idleNapTimeout);
@@ -281,7 +298,16 @@
     onAudioLevel: (lvl) => {
       orb.setAudioLevel(lvl);
     },
+    onSilence: () => {
+      if (canContinuousChat() && !isBusy && !voice.isSpeaking) {
+        scheduleContinuousListen(450);
+      } else if (!isBusy) {
+        setVisualState('idle');
+      }
+    },
     onError: (message) => {
+      handsFreePaused = true;
+      clearTimeout(continuousListenTimer);
       setVisualState('error');
       showBubble(message);
       dom.promptForm.classList.remove('hidden');
@@ -298,7 +324,8 @@
       muted: Boolean(currentConfig.voiceMuted),
       rate: Number(currentConfig.voiceRate) || 1.0,
       voiceName: currentConfig.voiceName || '',
-      lang: currentConfig.sttLang || 'en-IN'
+      lang: currentConfig.sttLang || 'en-IN',
+      continuousChat: Boolean(currentConfig.followUpMode && !handsFreePaused)
     });
 
     dom.muteBtn.classList.toggle('muted', Boolean(currentConfig.voiceMuted));
@@ -390,6 +417,45 @@
     const cleaned = String(text || '').trim();
     if (!cleaned || isBusy) return;
 
+    const lower = cleaned.toLowerCase();
+
+    // Quick voice pause for Continuous Hands-Free Chat
+    if (/^(?:stop listening|go to sleep|pause chat|pause listening|stop chatting|bye aura|goodbye aura|quiet now)[.!?]*$/i.test(cleaned)) {
+      handsFreePaused = true;
+      clearTimeout(continuousListenTimer);
+      voice.configure({ continuousChat: false });
+      voice.stopListening();
+      setVisualState('sleep', 'Paused');
+      const bye = 'Okay! Say "Hey Aura" or click me whenever you want to keep chatting.';
+      showBubble(bye, `You: "${cleaned}"`, 'Hands-Free');
+      await voice.speak(bye);
+      return;
+    }
+
+    // Quick voice character-look switch (Spirit / Human / Animal / Robot / Dragon)
+    const lookMatch = lower.match(/\b(?:switch|change|set|use|become|be|look like)\b.*\b(spirit|human|person|anime|animal|fox|cat|pet|robot|bot|dragon)\b/);
+    if (lookMatch && api.setCharacterPreset && !/\bfile\b|\bcode\b|\bapp\b/.test(lower)) {
+      const raw = lookMatch[1];
+      const preset = (raw === 'cat' || raw === 'fox' || raw === 'pet') ? 'animal'
+        : raw === 'bot' ? 'robot'
+          : (raw === 'person' || raw === 'anime') ? 'human'
+            : raw;
+      const saved = await api.setCharacterPreset({ role: 'boss', preset });
+      if (saved && saved.ok && saved.appearance) {
+        appearancesMap.boss = saved.appearance;
+        renderLookStudio();
+        orb.spawnPulse(0.9);
+        const label = preset.charAt(0).toUpperCase() + preset.slice(1);
+        const msg = `Ta-da! Switched my look to ${label}!`;
+        showBubble(msg, `You: "${cleaned}"`, 'Appearance');
+        setVisualState('speaking');
+        await voice.speak(msg);
+        if (canContinuousChat()) scheduleContinuousListen(260);
+        else setVisualState('idle');
+        return;
+      }
+    }
+
     lastUserPrompt = cleaned;
     wakeFromNap();
     isBusy = true;
@@ -435,12 +501,8 @@
       refreshMemoryStats();
       if (api.getBrainStats) api.getBrainStats().then(renderBrainStats).catch(() => {});
       await voice.speak(responseText);
-      if (currentConfig.followUpMode && !currentConfig.voiceMuted && voice.sttSupported && !isBusy && reply && reply.source !== 'stopped' && reply.source !== 'error') {
-        setTimeout(() => {
-          if (!isBusy && !voice.isSpeaking && !voice.isListening) {
-            voice.startListening();
-          }
-        }, 280);
+      if (canContinuousChat() && reply && reply.source !== 'stopped' && reply.source !== 'error') {
+        scheduleContinuousListen(260);
       } else if (!voice.isListening && !isBusy) {
         setVisualState('idle');
       }
@@ -456,14 +518,21 @@
     wakeFromNap();
     if (voice.isSpeaking) {
       voice.stopSpeaking();
-      setVisualState('idle');
+      handsFreePaused = false;
+      voice.configure({ continuousChat: Boolean(currentConfig.followUpMode) });
+      scheduleContinuousListen(180);
       return;
     }
     if (voice.isListening) {
+      handsFreePaused = true;
+      clearTimeout(continuousListenTimer);
+      voice.configure({ continuousChat: false });
       voice.stopListening();
-      setVisualState('idle');
+      setVisualState('idle', 'Paused');
       return;
     }
+    handsFreePaused = false;
+    voice.configure({ continuousChat: Boolean(currentConfig.followUpMode) });
     const started = voice.startListening();
     if (!started) {
       dom.promptInput.focus();
@@ -662,13 +731,16 @@
   });
 
   async function triggerEmergencyStop() {
+    handsFreePaused = true;
+    clearTimeout(continuousListenTimer);
+    voice.configure({ continuousChat: false });
     dom.stopBtn.classList.add('hidden');
     voice.stopListening();
     voice.stopSpeaking();
     if (api.stopAgent) await api.stopAgent();
     isBusy = false;
     setVisualState('idle');
-    showBubble('Stopped Aura and all active helpers.', '', 'Stopped');
+    showBubble('Stopped Aura and paused hands-free chat.', '', 'Stopped');
   }
 
   dom.stopBtn.addEventListener('click', triggerEmergencyStop);
@@ -804,23 +876,54 @@
   function renderLookStudio() {
     const role = dom.lookRoleSelect.value || 'boss';
     const appData = appearancesMap[role] || null;
-    if (appData && appData.dataUrl) {
+    const activePreset = (appData && appData.stylePreset) || 'spirit';
+    if (dom.lookPresetRow) {
+      dom.lookPresetRow.querySelectorAll('.preset-btn').forEach((btn) => {
+        const isCurrent = btn.getAttribute('data-preset') === activePreset && !(appData && appData.mode === 'avatar' && appData.dataUrl);
+        btn.classList.toggle('active', isCurrent);
+      });
+    }
+    if (appData && appData.dataUrl && appData.mode === 'avatar') {
       dom.lookPreview.src = appData.dataUrl;
       dom.lookPreview.classList.remove('hidden');
-      dom.lookModeBtn.textContent = appData.mode === 'style' ? 'Mode: Style Match' : 'Mode: Avatar';
-      dom.lookStatus.textContent = appData.mode === 'style' && appData.styleNote
+      dom.lookModeBtn.textContent = 'Mode: Avatar';
+      dom.lookStatus.textContent = `Image: ${appData.originalName || 'custom reference'}`;
+    } else if (appData && appData.dataUrl) {
+      dom.lookPreview.src = appData.dataUrl;
+      dom.lookPreview.classList.remove('hidden');
+      dom.lookModeBtn.textContent = 'Mode: Style Match';
+      dom.lookStatus.textContent = appData.styleNote
         ? `Style: ${appData.styleNote}`
-        : `Image: ${appData.originalName || 'custom reference'}`;
+        : `Preset: ${activePreset} (colors matched)`;
     } else {
       dom.lookPreview.classList.add('hidden');
       dom.lookPreview.removeAttribute('src');
       dom.lookModeBtn.textContent = 'Mode: Avatar';
-      dom.lookStatus.textContent = 'Default sky-spirit look';
+      dom.lookStatus.textContent = `Look: ${activePreset.charAt(0).toUpperCase() + activePreset.slice(1)}`;
     }
     orb.setCustomAppearance(appearancesMap.boss || null);
   }
 
   dom.lookRoleSelect.addEventListener('change', renderLookStudio);
+
+  if (dom.lookPresetRow) {
+    dom.lookPresetRow.addEventListener('click', async (event) => {
+      const btn = event.target.closest('[data-preset]');
+      if (!btn || !api.setCharacterPreset) return;
+      const role = dom.lookRoleSelect.value || 'boss';
+      const preset = btn.getAttribute('data-preset');
+      const res = await api.setCharacterPreset({ role, preset });
+      if (res && res.ok && res.appearance) {
+        appearancesMap[role] = res.appearance;
+        renderLookStudio();
+        const label = preset.charAt(0).toUpperCase() + preset.slice(1);
+        showBubble(`Switched ${role} to ${label} look!`, '', 'Appearance');
+        orb.spawnPulse(0.8);
+      } else if (res && res.error) {
+        dom.lookStatus.textContent = res.error;
+      }
+    });
+  }
 
   dom.lookPickBtn.addEventListener('click', async () => {
     const role = dom.lookRoleSelect.value || 'boss';
@@ -888,11 +991,16 @@
     if (!cmd || !cmd.type) return;
     wakeFromNap();
     if (cmd.type === 'stopped') {
+      handsFreePaused = true;
+      clearTimeout(continuousListenTimer);
+      voice.configure({ continuousChat: false });
       dom.stopBtn.classList.add('hidden');
       isBusy = false;
       setVisualState('idle');
-      showBubble('Stopped Aura and all active helpers.', '', 'Stopped');
+      showBubble('Stopped Aura and paused hands-free chat.', '', 'Stopped');
     } else if (cmd.type === 'listen') {
+      handsFreePaused = false;
+      voice.configure({ continuousChat: Boolean(currentConfig.followUpMode) });
       orb.spawnPulse(0.8);
       if (!voice.isListening) voice.startListening();
     } else if (cmd.type === 'toggle-listen') {
@@ -929,9 +1037,12 @@
     }
 
     if (cfg.autoGreet !== false) {
-      setTimeout(() => {
-        voice.speak(greeting);
+      setTimeout(async () => {
+        await voice.speak(greeting);
+        if (canContinuousChat()) scheduleContinuousListen(350);
       }, 650);
+    } else if (canContinuousChat()) {
+      scheduleContinuousListen(900);
     }
   }
 

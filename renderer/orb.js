@@ -173,7 +173,8 @@
         speed: STATE_PALETTES.idle.speed
       };
 
-      // Custom per-character reference image / AI-matched palette
+      // Custom per-character reference image / AI-matched palette / style preset
+      this.stylePreset = options.stylePreset || 'spirit';
       this.customAppearance = null;
       this.customImg = null;
       this.customImgReady = false;
@@ -213,15 +214,27 @@
       }
     }
 
+    setStylePreset(preset) {
+      const valid = ['spirit', 'human', 'animal', 'robot', 'dragon'];
+      const clean = String(preset || 'spirit').toLowerCase();
+      if (valid.includes(clean)) {
+        this.stylePreset = clean;
+      }
+    }
+
     setCustomAppearance(appearance) {
       if (!appearance) {
         this.customAppearance = null;
         this.customImg = null;
         this.customImgReady = false;
         this.customImgUrl = '';
+        this.stylePreset = 'spirit';
         return;
       }
       this.customAppearance = { ...appearance };
+      if (appearance.stylePreset) {
+        this.setStylePreset(appearance.stylePreset);
+      }
       if (appearance.dataUrl && appearance.dataUrl !== this.customImgUrl) {
         this.customImgUrl = appearance.dataUrl;
         this.customImgReady = false;
@@ -555,6 +568,539 @@
       ctx.restore();
     }
 
+    drawBossCrown(ctx, y = -46) {
+      if (this.role !== 'boss') return;
+      ctx.save();
+      ctx.translate(0, y + Math.sin(this.phase * 2.5) * 1.4);
+      ctx.fillStyle = '#ffd55c';
+      ctx.strokeStyle = '#c88719';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-12, 6);
+      ctx.lineTo(-14, -7);
+      ctx.lineTo(-5, -1);
+      ctx.lineTo(0, -11);
+      ctx.lineTo(5, -1);
+      ctx.lineTo(14, -7);
+      ctx.lineTo(12, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#5eeeff';
+      ctx.beginPath();
+      ctx.arc(0, -1.5, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawHumanCharacter(ctx) {
+      const lookX = this.lookX * 3.5;
+      const lookY = this.lookY * 2.6;
+      const mouthOpen = this.state === 'speaking' ? 2.5 + this.smoothAudio * 6 : 0;
+
+      // Floating shoulders / cozy collar jacket tinted with role/state glow
+      ctx.save();
+      const bodyGrad = ctx.createLinearGradient(0, 18, 0, 52);
+      bodyGrad.addColorStop(0, rgba(this.colors.bodyMid, 0.98));
+      bodyGrad.addColorStop(1, rgba(this.colors.bodyBot, 0.98));
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.moveTo(-30, 48);
+      ctx.quadraticCurveTo(-30, 22, -12, 20);
+      ctx.lineTo(12, 20);
+      ctx.quadraticCurveTo(30, 22, 30, 48);
+      ctx.quadraticCurveTo(0, 55, -30, 48);
+      ctx.closePath();
+      ctx.fill();
+      // Glowing collar stripe
+      ctx.strokeStyle = rgba(this.colors.accent, 0.9);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 20, 13, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+      ctx.restore();
+
+      // Back hair silhouette
+      ctx.save();
+      const hairGrad = ctx.createLinearGradient(0, -48, 0, 24);
+      hairGrad.addColorStop(0, '#362a52');
+      hairGrad.addColorStop(1, '#1d1633');
+      ctx.fillStyle = hairGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, -10, 36, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Side locks
+      ctx.beginPath();
+      ctx.ellipse(-28, 6, 9, 22, 0.16, 0, Math.PI * 2);
+      ctx.ellipse(28, 6, 9, 22, -0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Subtle glowing headphones / ear cuffs
+      ctx.save();
+      ctx.fillStyle = rgba(this.colors.accent, 0.92);
+      ctx.shadowColor = rgba(this.colors.glow, 0.7);
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.roundRect(-36, -15, 9, 20, 4.5);
+      ctx.roundRect(27, -15, 9, 20, 4.5);
+      ctx.fill();
+      ctx.restore();
+
+      // Head / warm skin tone
+      ctx.save();
+      const skinGrad = ctx.createRadialGradient(-6, -16, 4, 0, -6, 32);
+      skinGrad.addColorStop(0, '#fff0e4');
+      skinGrad.addColorStop(0.7, '#fcd4b8');
+      skinGrad.addColorStop(1, '#eab292');
+      ctx.fillStyle = skinGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, -6, 27, 26.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Front bangs / hair swoosh
+      ctx.save();
+      ctx.fillStyle = '#2d2248';
+      ctx.beginPath();
+      ctx.moveTo(-29, -12);
+      ctx.quadraticCurveTo(-24, -40, 0, -39);
+      ctx.quadraticCurveTo(26, -39, 30, -10);
+      ctx.quadraticCurveTo(18, -22, 10, -12);
+      ctx.quadraticCurveTo(0, -25, -8, -11);
+      ctx.quadraticCurveTo(-18, -22, -29, -12);
+      ctx.closePath();
+      ctx.fill();
+      // Gloss highlight on hair
+      ctx.strokeStyle = 'rgba(180, 220, 255, 0.45)';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, -18, 22, -2.35, -1.75);
+      ctx.stroke();
+      ctx.restore();
+
+      // Rosy cheeks
+      ctx.fillStyle = rgba(this.colors.cheek, 0.45);
+      ctx.beginPath();
+      ctx.ellipse(-15, 2, 5.2, 3, 0, 0, Math.PI * 2);
+      ctx.ellipse(15, 2, 5.2, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expressive blinking eyes
+      const blink = this.state === 'sleep' ? 1 : this.blinkProgress;
+      for (const ex of [-10.5, 10.5]) {
+        ctx.save();
+        ctx.translate(ex + lookX, -4 + lookY);
+        if (blink > 0.72) {
+          ctx.strokeStyle = '#1f1930';
+          ctx.lineWidth = 2.4;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(0, 1.5, 5.2, 0.15 * Math.PI, 0.85 * Math.PI);
+          ctx.stroke();
+        } else {
+          ctx.scale(1, Math.max(0.16, 1 - blink));
+          ctx.fillStyle = '#1b162d';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 5.3, 6.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = rgba(this.colors.accent, 0.9);
+          ctx.beginPath();
+          ctx.arc(0, 1.8, 3.3, 0, Math.PI);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(-1.8, -2.2, 2.1, 0, Math.PI * 2);
+          ctx.arc(1.8, 2.0, 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Friendly animated mouth
+      ctx.save();
+      ctx.translate(0, 9);
+      if (mouthOpen > 0.8) {
+        ctx.fillStyle = '#d96b7c';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 5.2, Math.min(6.5, mouthOpen), 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#7d444d';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, -1.5, 5, 0.2 * Math.PI, 0.8 * Math.PI);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      this.drawBossCrown(ctx, -44);
+    }
+
+    drawAnimalCharacter(ctx) {
+      // Fluffy wagging fox/cat tail behind body
+      const wag = Math.sin(this.phase * (this.state === 'speaking' ? 7 : 3.2)) * 0.28;
+      ctx.save();
+      ctx.translate(22, 26);
+      ctx.rotate(0.45 + wag);
+      const tailGrad = ctx.createLinearGradient(0, 0, 32, -24);
+      tailGrad.addColorStop(0, '#e87d3e');
+      tailGrad.addColorStop(0.72, '#f7a55b');
+      tailGrad.addColorStop(1, '#fff6eb');
+      ctx.fillStyle = tailGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(26, -4, 34, -24);
+      ctx.quadraticCurveTo(18, -32, 6, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Cute pointed ears with slight twitch
+      const twitch = Math.sin(this.phase * 1.9) > 0.92 ? 0.14 : 0;
+      const drawEar = (side) => {
+        ctx.save();
+        ctx.translate(side * 22, -28);
+        ctx.rotate(side * (0.28 + twitch));
+        ctx.fillStyle = '#eb8445';
+        ctx.beginPath();
+        ctx.moveTo(-11, 14);
+        ctx.lineTo(0, -20);
+        ctx.lineTo(11, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffd1d9';
+        ctx.beginPath();
+        ctx.moveTo(-6, 11);
+        ctx.lineTo(0, -10);
+        ctx.lineTo(6, 11);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      drawEar(-1);
+      drawEar(1);
+
+      // Soft round fluffy fox/cat body
+      const furGrad = ctx.createRadialGradient(-8, -14, 6, 0, 6, 48);
+      furGrad.addColorStop(0, '#ffbe7d');
+      furGrad.addColorStop(0.65, '#f08a48');
+      furGrad.addColorStop(1, '#c75c24');
+      ctx.fillStyle = furGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 38, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cream chest & cheek ruff
+      ctx.fillStyle = '#fff6eb';
+      ctx.beginPath();
+      ctx.ellipse(0, 14, 29, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Role collar / bell
+      ctx.save();
+      ctx.strokeStyle = rgba(this.colors.accent, 0.92);
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 16, 22, 0.22 * Math.PI, 0.78 * Math.PI);
+      ctx.stroke();
+      ctx.fillStyle = '#ffd55c';
+      ctx.beginPath();
+      ctx.arc(0, 36, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Delicate whiskers
+      ctx.strokeStyle = 'rgba(120, 68, 42, 0.5)';
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * 19, 4);
+        ctx.lineTo(side * 37, 1);
+        ctx.moveTo(side * 19, 9);
+        ctx.lineTo(side * 36, 11);
+        ctx.stroke();
+      }
+
+      // Expressive blinking eyes
+      const blink = this.state === 'sleep' ? 1 : this.blinkProgress;
+      for (const ex of [-13, 13]) {
+        ctx.save();
+        ctx.translate(ex + this.lookX * 3.5, -5 + this.lookY * 2.5);
+        if (blink > 0.7) {
+          ctx.strokeStyle = '#331d12';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(0, 1, 5.2, 0.15 * Math.PI, 0.85 * Math.PI);
+          ctx.stroke();
+        } else {
+          ctx.scale(1, Math.max(0.15, 1 - blink));
+          ctx.fillStyle = '#29170e';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 5.6, 6.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fff';
+          ctx.beginPath();
+          ctx.arc(-1.8, -2.2, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Button nose & animated cat mouth
+      ctx.fillStyle = '#ff85a2';
+      ctx.beginPath();
+      ctx.ellipse(0, 5, 4.2, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      this.drawMouth(ctx);
+
+      // Cute floating paws
+      const wave = this.state === 'speaking' || this.waveTimer > 0;
+      ctx.fillStyle = '#fff6eb';
+      ctx.beginPath();
+      ctx.ellipse(-26, 26, 7.5, 6, -0.3, 0, Math.PI * 2);
+      ctx.ellipse(wave ? 38 : 26, wave ? 8 + Math.sin(this.phase * 8) * 5 : 26, 7.5, 6, wave ? -0.7 : 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      this.drawBossCrown(ctx, -40);
+    }
+
+    drawRobotCharacter(ctx) {
+      // Hovering thruster glow underneath
+      const thrust = 0.55 + this.smoothAudio * 0.4 + Math.sin(this.phase * 12) * 0.12;
+      ctx.save();
+      ctx.strokeStyle = rgba(this.colors.accent, thrust);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(0, 44, 18, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = rgba(this.colors.glow, thrust * 0.6);
+      ctx.beginPath();
+      ctx.ellipse(0, 49, 12, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Floating audio-reactive antenna
+      const antBounce = Math.sin(this.phase * 4.5) * 2 + this.smoothAudio * 5;
+      ctx.save();
+      ctx.strokeStyle = '#9db4cc';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -34);
+      ctx.lineTo(0, -48 - antBounce * 0.3);
+      ctx.stroke();
+      ctx.fillStyle = rgba(this.colors.accent, 0.96);
+      ctx.shadowColor = rgba(this.colors.glow, 0.9);
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(0, -51 - antBounce * 0.3, 5.2 + this.smoothAudio * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Rounded futuristic pearl chassis
+      const shellGrad = ctx.createRadialGradient(-12, -22, 6, 0, 4, 48);
+      shellGrad.addColorStop(0, '#ffffff');
+      shellGrad.addColorStop(0.6, '#d9e6f4');
+      shellGrad.addColorStop(1, '#8ea6c2');
+      ctx.fillStyle = shellGrad;
+      ctx.beginPath();
+      ctx.roundRect(-40, -34, 80, 70, 30);
+      ctx.fill();
+
+      // Side ear pods
+      ctx.fillStyle = '#9cb4cf';
+      ctx.beginPath();
+      ctx.roundRect(-47, -11, 9, 24, 4.5);
+      ctx.roundRect(38, -11, 9, 24, 4.5);
+      ctx.fill();
+      ctx.fillStyle = rgba(this.colors.accent, 0.9);
+      ctx.beginPath();
+      ctx.arc(-42.5, 1, 2.5, 0, Math.PI * 2);
+      ctx.arc(42.5, 1, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Curved OLED dark visor face
+      const visorGrad = ctx.createLinearGradient(0, -24, 0, 22);
+      visorGrad.addColorStop(0, '#0a1426');
+      visorGrad.addColorStop(1, '#12263f');
+      ctx.fillStyle = visorGrad;
+      ctx.beginPath();
+      ctx.roundRect(-30, -21, 60, 42, 16);
+      ctx.fill();
+
+      // Gloss reflection stripe across visor
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-20, -14);
+      ctx.lineTo(10, -14);
+      ctx.stroke();
+
+      // Animated LED eyes on visor
+      const blink = this.state === 'sleep' ? 1 : this.blinkProgress;
+      ctx.save();
+      ctx.strokeStyle = rgba(this.colors.accent, 1);
+      ctx.fillStyle = rgba(this.colors.accent, 1);
+      ctx.shadowColor = rgba(this.colors.glow, 0.9);
+      ctx.shadowBlur = 10;
+      for (const ex of [-12, 12]) {
+        ctx.save();
+        ctx.translate(ex + this.lookX * 3.8, -2 + this.lookY * 2.6);
+        if (this.state === 'speaking') {
+          // Happy curved LED arcs while speaking
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(0, 2, 6, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
+        } else if (blink > 0.7) {
+          ctx.fillRect(-6, -1.2, 12, 2.4);
+        } else {
+          ctx.scale(1, Math.max(0.18, 1 - blink));
+          ctx.beginPath();
+          ctx.roundRect(-5.5, -7, 11, 14, 5.5);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      // Audio waveform bar inside visor when speaking/listening
+      if (this.state === 'speaking' || this.state === 'listening') {
+        for (let i = -2; i <= 2; i++) {
+          const barH = 3 + Math.abs(Math.sin(this.phase * 10 + i * 0.9)) * (5 + this.smoothAudio * 8);
+          ctx.fillRect(i * 5 - 1.4, 12 - barH / 2, 2.8, barH);
+        }
+      }
+      ctx.restore();
+
+      this.drawBossCrown(ctx, -44);
+    }
+
+    drawDragonCharacter(ctx) {
+      // Shimmering flapping bat-style wings
+      const flap = Math.sin(this.phase * (this.state === 'speaking' ? 7.5 : 3.4)) * 0.25;
+      const drawWing = (side) => {
+        ctx.save();
+        ctx.translate(side * 28, -4);
+        ctx.rotate(side * (0.28 + flap));
+        ctx.fillStyle = rgba(this.colors.accent, 0.55);
+        ctx.strokeStyle = rgba(this.colors.bodyBot, 0.9);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(side * 24, -22, side * 38, -8);
+        ctx.quadraticCurveTo(side * 26, -2, side * 22, 10);
+        ctx.quadraticCurveTo(side * 12, 4, 0, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawWing(-1);
+      drawWing(1);
+
+      // Swishing dragon tail with flickering ember flame tip
+      const swish = Math.sin(this.phase * 3.6) * 5;
+      ctx.save();
+      ctx.strokeStyle = '#6d35b8';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(18, 28);
+      ctx.quadraticCurveTo(42, 34 + swish, 46, 12 + swish);
+      ctx.stroke();
+      const flameR = 6 + Math.sin(this.phase * 14) * 1.8;
+      ctx.fillStyle = '#ff9a3c';
+      ctx.shadowColor = '#ff6d24';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(46, 8 + swish, flameR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff08c';
+      ctx.beginPath();
+      ctx.arc(46, 8 + swish, flameR * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Curved ivory horns
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(side * 18, -28);
+        ctx.fillStyle = '#fff2cf';
+        ctx.strokeStyle = '#c2a467';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(side * -5, 4);
+        ctx.quadraticCurveTo(side * 10, -14, side * 14, -22);
+        ctx.quadraticCurveTo(side * 2, -16, side * -9, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Dragon body (rich iridescent emerald/violet-tinted gradient driven by state)
+      const dGrad = ctx.createRadialGradient(-10, -14, 6, 0, 6, 46);
+      dGrad.addColorStop(0, '#c084ff');
+      dGrad.addColorStop(0.55, '#7c3aed');
+      dGrad.addColorStop(1, '#3b1578');
+      ctx.fillStyle = dGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 37, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Soft warm belly scales
+      ctx.fillStyle = '#f5d9a9';
+      ctx.beginPath();
+      ctx.ellipse(0, 20, 22, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expressive glowing golden eyes
+      const blink = this.state === 'sleep' ? 1 : this.blinkProgress;
+      for (const ex of [-13, 13]) {
+        ctx.save();
+        ctx.translate(ex + this.lookX * 3.5, -5 + this.lookY * 2.5);
+        if (blink > 0.72) {
+          ctx.strokeStyle = '#ffd55c';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(0, 1, 5.5, 0.15 * Math.PI, 0.85 * Math.PI);
+          ctx.stroke();
+        } else {
+          ctx.scale(1, Math.max(0.16, 1 - blink));
+          ctx.fillStyle = '#ffd84d';
+          ctx.shadowColor = '#ffb703';
+          ctx.shadowBlur = 8;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 6, 6.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#241038';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 2.4, 5.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fff';
+          ctx.beginPath();
+          ctx.arc(-1.6, -2.4, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Cute dragon snout nostrils & mouth
+      ctx.fillStyle = '#31105e';
+      ctx.beginPath();
+      ctx.arc(-4.5, 5, 1.7, 0, Math.PI * 2);
+      ctx.arc(4.5, 5, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+      this.drawMouth(ctx);
+
+      this.drawBossCrown(ctx, -44);
+    }
+
     render() {
       const ctx = this.ctx;
       const w = this.width;
@@ -679,6 +1225,18 @@
           ctx.restore();
         }
         ctx.restore(); // end custom avatar body transform
+      } else if (this.stylePreset === 'human') {
+        this.drawHumanCharacter(ctx);
+        ctx.restore();
+      } else if (this.stylePreset === 'animal') {
+        this.drawAnimalCharacter(ctx);
+        ctx.restore();
+      } else if (this.stylePreset === 'robot') {
+        this.drawRobotCharacter(ctx);
+        ctx.restore();
+      } else if (this.stylePreset === 'dragon') {
+        this.drawDragonCharacter(ctx);
+        ctx.restore();
       } else {
         // Default sky-spirit creature body
 

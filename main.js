@@ -50,7 +50,7 @@ const DEFAULT_CONFIG = {
   workspaceDir: '',
   autoEditWorkspace: false,
   wakeWordEnabled: false,
-  followUpMode: false,
+  followUpMode: true,
   sttLang: 'en-IN',
   defaultCity: '',
   autoLearnWeb: true,
@@ -668,6 +668,14 @@ function setupIpc() {
   ipcMain.handle('appearance:set-mode', (_e, { role, mode }) => {
     const saved = characterRefs.setMode(role, mode);
     if (saved.ok) broadcastAppearance(role);
+    return saved;
+  });
+  ipcMain.handle('appearance:set-preset', (_e, { role, preset }) => {
+    const saved = characterRefs.setStylePreset(role, preset);
+    if (saved.ok) {
+      auditLog.record({ actor: 'User', event: 'appearance_preset', detail: `${role} -> ${preset}` });
+      broadcastAppearance(role);
+    }
     return saved;
   });
   ipcMain.handle('appearance:match-style', async (_e, { role }) => {

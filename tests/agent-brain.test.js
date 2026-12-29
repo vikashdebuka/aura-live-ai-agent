@@ -394,9 +394,20 @@ async function runTests() {
   const brainStatsRes = await bossSkills.execute('inspect_brain', {});
   assert.strictEqual(brainStatsRes.skill, 'Brain');
 
+  // 15. v4.2 Character Look Presets (spirit, human, animal, robot, dragon)
+  const presetStore = new CharacterRefsStore(path.join(tmpDir, 'preset-refs'));
+  assert.strictEqual(presetStore.setStylePreset('boss', 'human').appearance.stylePreset, 'human');
+  assert.strictEqual(presetStore.setStylePreset('coder', 'robot').appearance.stylePreset, 'robot');
+  assert.strictEqual(presetStore.setStylePreset('researcher', 'fox').appearance.stylePreset, 'animal');
+  assert.strictEqual(presetStore.setStylePreset('tester', 'dragon').appearance.stylePreset, 'dragon');
+  assert.strictEqual(presetStore.setStylePreset('boss', 'invalid-look').ok, false);
+  const presetReloaded = new CharacterRefsStore(path.join(tmpDir, 'preset-refs'));
+  assert.strictEqual(presetReloaded.getPublicForRole('boss').stylePreset, 'human');
+  assert.strictEqual(presetReloaded.getPublicForRole('tester').stylePreset, 'dragon');
+
   if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('All Aura v4.1 Everyday AI Assistant, Gemini 3.8/4, Security, Retry, Abort, Audit, Reference, Brain, Ethics & Team tests passed!');
+  console.log('All Aura v4.2 Continuous Chat, 5 Character Looks, Everyday AI Assistant, Gemini 3.8/4, Security, Brain, Ethics & Team tests passed!');
 }
 
 runTests().catch((err) => {

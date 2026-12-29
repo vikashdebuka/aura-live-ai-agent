@@ -744,8 +744,11 @@ body[data-settings="open"] .orb-controls {
   transition: background-color 0.15s ease;
 }
 
-.mini-pill-btn:hover {
-  background: rgba(56, 232, 255, 0.24);
+.mini-pill-btn:hover,
+.mini-pill-btn.active {
+  background: rgba(56, 232, 255, 0.28);
+  border-color: rgba(125, 211, 252, 0.72);
+  color: #ffffff;
 }
 
 .look-status {

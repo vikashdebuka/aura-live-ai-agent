@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const VALID_ROLES = Object.freeze(['boss', 'coder', 'researcher', 'tester', 'vision', 'scribe']);
+const VALID_STYLE_PRESETS = Object.freeze(['spirit', 'human', 'animal', 'robot', 'dragon']);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MIME_BY_EXT = {
   '.png': 'image/png',
@@ -16,6 +17,14 @@ const MIME_BY_EXT = {
 function sanitizeRole(role) {
   const r = String(role || 'boss').trim().toLowerCase();
   return VALID_ROLES.includes(r) ? r : null;
+}
+
+function sanitizeStylePreset(preset) {
+  const p = String(preset || 'spirit').trim().toLowerCase();
+  if (p === 'cat' || p === 'fox' || p === 'pet') return 'animal';
+  if (p === 'bot' || p === 'mech' || p === 'droid') return 'robot';
+  if (p === 'person' || p === 'anime' || p === 'boy' || p === 'girl') return 'human';
+  return VALID_STYLE_PRESETS.includes(p) ? p : null;
 }
 
 function clampByte(n, fallback = 180) {
@@ -140,6 +149,22 @@ class CharacterRefsStore {
     return { ok: true, appearance: this.getPublicForRole(cleanRole) };
   }
 
+  setStylePreset(role, preset) {
+    const cleanRole = sanitizeRole(role);
+    const cleanPreset = sanitizeStylePreset(preset);
+    if (!cleanRole) return { ok: false, error: 'Invalid character role.' };
+    if (!cleanPreset) return { ok: false, error: 'Choose spirit, human, animal, robot, or dragon.' };
+    const existing = this.entries[cleanRole] || { role: cleanRole, imageFile: null, mimeType: null, originalName: '', palette: null, styleNote: '' };
+    this.entries[cleanRole] = {
+      ...existing,
+      stylePreset: cleanPreset,
+      mode: existing.imageFile && existing.mode === 'avatar' ? 'style' : (existing.mode || 'style'),
+      updatedAt: new Date().toISOString()
+    };
+    this.save();
+    return { ok: true, appearance: this.getPublicForRole(cleanRole) };
+  }
+
   setPalette(role, rawPalette, styleNote = '') {
     const cleanRole = sanitizeRole(role);
     if (!cleanRole) return { ok: false, error: 'Invalid character role.' };
@@ -190,6 +215,7 @@ class CharacterRefsStore {
     return {
       role: cleanRole,
       mode: entry.mode === 'style' ? 'style' : 'avatar',
+      stylePreset: sanitizeStylePreset(entry.stylePreset) || 'spirit',
       originalName: entry.originalName || '',
       palette: entry.palette || null,
       styleNote: entry.styleNote || '',
@@ -260,6 +286,9 @@ class CharacterRefsStore {
 module.exports = {
   CharacterRefsStore,
   VALID_ROLES,
+  VALID_STYLE_PRESETS,
   MAX_IMAGE_BYTES,
+  sanitizeRole,
+  sanitizeStylePreset,
   sanitizePalette
 };

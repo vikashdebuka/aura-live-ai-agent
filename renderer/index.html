@@ -49,6 +49,13 @@
             </select>
             <img id="look-preview" class="look-preview hidden" alt="Reference preview" />
           </div>
+          <div class="look-actions" id="look-preset-row" aria-label="Choose built-in character look">
+            <button class="mini-pill-btn preset-btn" type="button" data-preset="spirit">✨ Spirit</button>
+            <button class="mini-pill-btn preset-btn" type="button" data-preset="human">🧑 Human</button>
+            <button class="mini-pill-btn preset-btn" type="button" data-preset="animal">🦊 Animal</button>
+            <button class="mini-pill-btn preset-btn" type="button" data-preset="robot">🤖 Robot</button>
+            <button class="mini-pill-btn preset-btn" type="button" data-preset="dragon">🐉 Dragon</button>
+          </div>
           <div class="look-actions">
             <button id="look-pick-btn" class="mini-pill-btn" type="button">Upload Image…</button>
             <button id="look-mode-btn" class="mini-pill-btn" type="button" title="Toggle between Avatar Image or AI-Matched Colors">Mode: Avatar</button>
@@ -150,8 +157,8 @@
         </label>
 
         <label class="toggle-row">
-          <span>Follow-Up Mode (listen after reply)</span>
-          <input id="follow-up-toggle" type="checkbox" />
+          <span>Continuous Chat (no mic press)</span>
+          <input id="follow-up-toggle" type="checkbox" checked />
         </label>
 
         <label class="toggle-row">

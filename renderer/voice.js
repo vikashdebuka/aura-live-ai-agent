@@ -17,6 +17,7 @@
       this.onFinal = callbacks.onFinal || (() => {});
       this.onStateChange = callbacks.onStateChange || (() => {});
       this.onAudioLevel = callbacks.onAudioLevel || (() => {});
+      this.onSilence = callbacks.onSilence || (() => {});
       this.onError = callbacks.onError || (() => {});
       this.onVoicesLoaded = callbacks.onVoicesLoaded || (() => {});
 
@@ -24,6 +25,7 @@
       this.isListening = false;
       this.isSpeaking = false;
       this.muted = false;
+      this.continuousChat = false;
       this.rate = 1.0;
       this.voiceName = '';
       this.lang = 'en-IN';
@@ -51,13 +53,14 @@
       return this.voices;
     }
 
-    configure({ muted, rate, voiceName, lang }) {
+    configure({ muted, rate, voiceName, lang, continuousChat }) {
       if (typeof muted === 'boolean') this.muted = muted;
       if (typeof rate === 'number' && Number.isFinite(rate)) {
         this.rate = Math.max(0.7, Math.min(1.5, rate));
       }
       if (typeof voiceName === 'string') this.voiceName = voiceName;
       if (typeof lang === 'string' && lang.trim()) this.lang = lang.trim();
+      if (typeof continuousChat === 'boolean') this.continuousChat = continuousChat;
       if (this.muted) {
         this.stopSpeaking();
       }
@@ -195,11 +198,12 @@
       recognition.maxAlternatives = 1;
 
       let finalTranscript = '';
+      let hadNoSpeech = false;
 
       recognition.onstart = () => {
         this.isListening = true;
         this.onStateChange('listening');
-        this.onInterim('Listening...');
+        this.onInterim(this.continuousChat ? 'Hands-free listening...' : 'Listening...');
         this.startMicMeter();
       };
 
@@ -220,7 +224,10 @@
       recognition.onerror = (event) => {
         const code = event && event.error;
         if (code === 'no-speech') {
-          this.onError('Did not catch anything. Click me to try again.');
+          hadNoSpeech = true;
+          if (!this.continuousChat) {
+            this.onError('Did not catch anything. Click me to try again.');
+          }
         } else if (code === 'not-allowed' || code === 'service-not-allowed') {
           this.onError('Microphone permission blocked. You can allow mic access or type below.');
         } else if (code === 'network') {
@@ -236,6 +243,8 @@
         const cleaned = finalTranscript.trim();
         if (cleaned) {
           this.onFinal(cleaned);
+        } else if (hadNoSpeech && this.continuousChat) {
+          this.onSilence();
         } else {
           this.onStateChange('idle');
         }
