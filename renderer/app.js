@@ -59,6 +59,18 @@
     licenseBadge: document.getElementById('license-badge'),
     licenseKeyInput: document.getElementById('license-key-input'),
     licenseActivateBtn: document.getElementById('license-activate-btn'),
+    mischiefLevelSelect: document.getElementById('mischief-level-select'),
+    testBonkBtn: document.getElementById('test-bonk-btn'),
+    openGuideBtn: document.getElementById('open-guide-btn'),
+    guideChipBtn: document.getElementById('guide-chip-btn'),
+    setupGuide: document.getElementById('setup-guide'),
+    guideCloseBtn: document.getElementById('guide-close-btn'),
+    guideOpenStudioBtn: document.getElementById('guide-open-studio-btn'),
+    guideKeyInput: document.getElementById('guide-key-input'),
+    guideVerifyBtn: document.getElementById('guide-verify-btn'),
+    guideStatus: document.getElementById('guide-status'),
+    guideOllamaStatus: document.getElementById('guide-ollama-status'),
+    voiceWave: document.getElementById('voice-wave'),
     pickWorkspaceBtn: document.getElementById('pick-workspace-btn'),
     workspacePath: document.getElementById('workspace-path'),
     autoEditToggle: document.getElementById('auto-edit-toggle'),
@@ -172,6 +184,9 @@
       sleep: 'Napping'
     };
     dom.stateLabel.textContent = customLabel || labels[state] || 'Ready';
+    if (dom.voiceWave) {
+      dom.voiceWave.classList.toggle('hidden', state !== 'listening' && state !== 'speaking');
+    }
     if (state === 'idle') scheduleIdleNap();
   }
 
@@ -305,6 +320,14 @@
     },
     onAudioLevel: (lvl) => {
       orb.setAudioLevel(lvl);
+      if (dom.voiceWave && !dom.voiceWave.classList.contains('hidden')) {
+        const bars = dom.voiceWave.children;
+        const weights = [0.6, 0.9, 1.25, 0.85, 0.55];
+        for (let i = 0; i < bars.length; i++) {
+          const h = Math.round(4 + Math.min(1, lvl * weights[i % weights.length]) * 14);
+          bars[i].style.height = `${h}px`;
+        }
+      }
     },
     onSilence: () => {
       if (canContinuousChat() && !isBusy && !voice.isSpeaking) {
@@ -332,8 +355,9 @@
       muted: Boolean(currentConfig.voiceMuted),
       rate: Number(currentConfig.voiceRate) || 1.0,
       voiceName: currentConfig.voiceName || '',
-      lang: currentConfig.sttLang || 'en-IN',
-      continuousChat: Boolean(currentConfig.followUpMode && !handsFreePaused)
+      lang: currentConfig.sttLang || 'auto',
+      continuousChat: Boolean(currentConfig.followUpMode && !handsFreePaused),
+      useGeminiAudio: Boolean(currentConfig.hasApiKey)
     });
 
     dom.muteBtn.classList.toggle('muted', Boolean(currentConfig.voiceMuted));
@@ -341,16 +365,22 @@
     dom.muteIconOff.classList.toggle('hidden', !currentConfig.voiceMuted);
 
     const live = Boolean(currentConfig.hasApiKey);
-    dom.modePill.textContent = live ? 'Gemini Live' : 'Demo';
+    dom.modePill.textContent = live ? 'Gemini Live' : 'Local';
     dom.modePill.classList.toggle('live', live);
+    if (dom.guideChipBtn) {
+      dom.guideChipBtn.classList.toggle('hidden', live);
+    }
     dom.keyStatusTag.textContent = currentConfig.usingEnvKey
       ? 'ENV Key'
       : live
         ? (currentConfig.keyStorage === 'os-encrypted' ? 'Encrypted (OS)' : 'Connected')
-        : 'Demo Mode';
+        : 'Local Mode';
     dom.keyStatusTag.classList.toggle('live', live);
 
     dom.personalitySelect.value = currentConfig.personality || 'buddy';
+    if (dom.mischiefLevelSelect) {
+      dom.mischiefLevelSelect.value = currentConfig.mischiefLevel || 'playful';
+    }
     dom.workspacePath.textContent = currentConfig.workspaceDir || 'No folder selected';
     dom.workspacePath.title = currentConfig.workspaceDir || '';
     dom.autoEditToggle.checked = Boolean(currentConfig.autoEditWorkspace);
@@ -511,6 +541,11 @@
         } else if (act.type === 'personality' && act.mode) {
           currentConfig.personality = act.mode;
           dom.personalitySelect.value = act.mode;
+        } else if (act.type === 'mischief' && act.kind) {
+          orb.spawnPulse(0.9);
+          if (api.runMischief && act.kind !== 'mute_tantrum') {
+            api.runMischief(act.kind).catch(() => {});
+          }
         }
       }
 
@@ -783,6 +818,7 @@
     const enteredKey = dom.apiKeyInput.value.trim();
     const payload = {
       personality: dom.personalitySelect.value,
+      mischiefLevel: dom.mischiefLevelSelect ? dom.mischiefLevelSelect.value : 'playful',
       autoEditWorkspace: dom.autoEditToggle.checked,
       wakeWordEnabled: dom.wakeWordToggle.checked,
       followUpMode: dom.followUpToggle.checked,
@@ -810,8 +846,8 @@
     toggleSettings(false);
     showBubble(
       saved.hasApiKey
-        ? `Saved v${saved.version || '5.0'}! Auto-Language + Nova Studio + ${saved.model} active.`
-        : `Saved v${saved.version || '5.0'}! Auto-Language AI Assistant + Nova Studio active.`
+        ? `Saved v${saved.version || '6.0'}! Gemini Audio + Mischief (${saved.mischiefLevel}) active.`
+        : `Saved v${saved.version || '6.0'}! Free Local AI + Mischief (${saved.mischiefLevel}) active.`
     );
   });
 
@@ -854,6 +890,111 @@
         dom.licenseBadge.title = res.license.label || '';
       }
       showBubble(res && res.valid ? `Pro License activated! Thank you for supporting Aura.` : (res.reason || 'Could not verify license key.'), '', 'License');
+    });
+  }
+
+  // --- v6.0 15-Second Guided API Connection Wizard + Smart Clipboard Auto-Connect ---
+  let guidePollTimer = null;
+  let lastAutoTriedKey = '';
+
+  function stopGuideClipboardPoll() {
+    if (guidePollTimer) {
+      clearInterval(guidePollTimer);
+      guidePollTimer = null;
+    }
+  }
+
+  async function tryConnectApiKey(rawKey, source = 'manual') {
+    const clean = String(rawKey || '').trim();
+    if (!clean || !api.verifyAndSaveKey) return false;
+    dom.guideStatus.className = 'guide-status warn';
+    dom.guideStatus.textContent = source === 'clipboard' ? 'Detected copied key! Verifying with Google…' : 'Verifying key with Google…';
+    const res = await api.verifyAndSaveKey(clean);
+    if (res && res.ok && res.config) {
+      stopGuideClipboardPoll();
+      applyConfigToUi(res.config);
+      dom.guideStatus.className = 'guide-status';
+      dom.guideStatus.textContent = 'Connected! Encrypted safely by your OS.';
+      orb.spawnPulse(1.0);
+      setTimeout(() => closeSetupGuide(true), 900);
+      showBubble('Connected to Gemini! Voice + auto-language + live tools are now fully supercharged.', '', 'Connected');
+      return true;
+    }
+    dom.guideStatus.className = 'guide-status err';
+    dom.guideStatus.textContent = (res && res.error) || 'Google rejected that key — check and try again.';
+    return false;
+  }
+
+  async function openSetupGuide() {
+    if (!dom.setupGuide) return;
+    toggleSettings(false);
+    dom.setupGuide.classList.remove('hidden');
+    dom.guideStatus.className = 'guide-status';
+    dom.guideStatus.textContent = currentConfig.hasApiKey
+      ? 'Already connected! Paste a new key anytime to replace it.'
+      : 'Waiting for copied key… (Free local mode already works!)';
+    if (api.checkOllama && dom.guideOllamaStatus) {
+      try {
+        const ol = await api.checkOllama();
+        dom.guideOllamaStatus.textContent = ol && ol.available
+          ? `Local Ollama detected: ${ol.models[0]} (free offline AI active!)`
+          : 'Local Ollama: not running (Wikipedia/Weather/News/Windows Speech still work free).';
+      } catch {
+        dom.guideOllamaStatus.textContent = 'Free local Q&A + Windows Speech ready.';
+      }
+    }
+    stopGuideClipboardPoll();
+    if (api.checkClipboardKey) {
+      guidePollTimer = setInterval(async () => {
+        if (dom.setupGuide.classList.contains('hidden')) {
+          stopGuideClipboardPoll();
+          return;
+        }
+        try {
+          const clip = await api.checkClipboardKey();
+          if (clip && clip.found && clip.apiKey && clip.apiKey !== lastAutoTriedKey) {
+            lastAutoTriedKey = clip.apiKey;
+            await tryConnectApiKey(clip.apiKey, 'clipboard');
+          }
+        } catch {
+          // ignore
+        }
+      }, 1000);
+    }
+  }
+
+  function closeSetupGuide(markSeen = true) {
+    stopGuideClipboardPoll();
+    if (dom.setupGuide) dom.setupGuide.classList.add('hidden');
+    if (markSeen && !currentConfig.setupGuideSeen && api.saveConfig) {
+      api.saveConfig({ setupGuideSeen: true }).then((s) => { currentConfig = { ...currentConfig, ...s }; }).catch(() => {});
+    }
+  }
+
+  if (dom.openGuideBtn) dom.openGuideBtn.addEventListener('click', openSetupGuide);
+  if (dom.guideChipBtn) dom.guideChipBtn.addEventListener('click', openSetupGuide);
+  if (dom.guideCloseBtn) dom.guideCloseBtn.addEventListener('click', () => closeSetupGuide(true));
+  if (dom.guideOpenStudioBtn) {
+    dom.guideOpenStudioBtn.addEventListener('click', () => {
+      if (api.openAiStudio) api.openAiStudio();
+      dom.guideStatus.className = 'guide-status warn';
+      dom.guideStatus.textContent = 'Browser opened — click "Create API key" → "Copy", then come back!';
+    });
+  }
+  if (dom.guideVerifyBtn) {
+    dom.guideVerifyBtn.addEventListener('click', () => tryConnectApiKey(dom.guideKeyInput.value, 'manual'));
+  }
+
+  // Test Clock Bonk button inside Settings -> Desktop Mischief
+  if (dom.testBonkBtn) {
+    dom.testBonkBtn.addEventListener('click', async () => {
+      const level = dom.mischiefLevelSelect ? dom.mischiefLevelSelect.value : 'playful';
+      if (api.saveConfig) {
+        const saved = await api.saveConfig({ mischiefLevel: level });
+        applyConfigToUi(saved);
+      }
+      toggleSettings(false);
+      handleUserPrompt('What time is it?');
     });
   }
 
@@ -1107,6 +1248,10 @@
 
     if (!voice.sttSupported) {
       dom.promptForm.classList.remove('hidden');
+    }
+
+    if (!cfg.hasApiKey && !cfg.setupGuideSeen) {
+      setTimeout(() => { openSetupGuide(); }, 1100);
     }
 
     if (cfg.autoGreet !== false) {

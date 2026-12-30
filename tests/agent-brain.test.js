@@ -14,13 +14,16 @@ const { evaluateRequest, evaluateCommand, evaluateLearningEntry, getCoreEthicsPr
 const { detectLanguage, buildLanguageInstruction } = require('../src/lang-detect');
 const { signLicenseKey, verifyLicenseKey, getLicenseSummary } = require('../src/license-guard');
 const { LivingBrain } = require('../src/living-brain');
+const { detectOllama, askOllama, answerFromWeb, looksLikeGeminiApiKey, verifyGeminiKey } = require('../src/local-ai');
 const { MarketingStudio } = require('../src/marketing-studio');
 const { MemoryStore } = require('../src/memory-store');
+const { normalizeMischiefLevel, getCheekyTimeComment, computeClockBonkTarget, computeAppEscortTarget, computeEdgePeekTarget, interpolatePath, shouldRunMischief } = require('../src/mischief-engine');
 const { decodeSecret, encodeSecret, maskApiKey } = require('../src/secret-store');
 const { createSkillExecutor, normalizeUrl } = require('../src/skills');
 const { TeamManager, ROLE_DEFS } = require('../src/team-manager');
 const { createTrayIconBuffer } = require('../src/tray-icon');
 const { checkForUpdates, isNewerVersion } = require('../src/updater');
+const { transcribeWithGemini } = require('../src/voice-backend');
 
 async function runTests() {
   assert.ok(MAX_TOOL_ROUNDS >= 8);
@@ -457,9 +460,75 @@ async function runTests() {
   assert.strictEqual(verifyLicenseKey(validKey + 'x', pubPem).valid, false);
   assert.strictEqual(getLicenseSummary('').proUnlocked, true);
 
+  // 17. v6.0 Desktop Mischief Engine + Real Voice Backend + Local AI + Smart API Guide
+  assert.strictEqual(normalizeMischiefLevel('CHAOS'), 'chaos');
+  assert.strictEqual(normalizeMischiefLevel('invalid'), 'playful');
+  assert.strictEqual(shouldRunMischief('off', 'clock_bonk'), false);
+  assert.strictEqual(shouldRunMischief('playful', 'clock_bonk'), true);
+  assert.strictEqual(shouldRunMischief('playful', 'random_wander'), false);
+  assert.strictEqual(shouldRunMischief('chaos', 'random_wander'), true);
+
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  const bonkTarget = computeClockBonkTarget(area, 415, 580);
+  assert.strictEqual(bonkTarget.x, 1920 - 415 - 8);
+  assert.strictEqual(bonkTarget.y, 1040 - 580 + 18);
+  const escortTarget = computeAppEscortTarget(area, 415, 580);
+  assert.ok(escortTarget.x > 600 && escortTarget.x < 900);
+  const peekTarget = computeEdgePeekTarget(area, 415, 580, 'right', 300);
+  assert.ok(peekTarget.x > 1600);
+  const pathPts = interpolatePath({ x: 100, y: 100 }, bonkTarget, 12);
+  assert.strictEqual(pathPts.length, 12);
+  assert.strictEqual(pathPts[11].x, bonkTarget.x);
+
+  const lateMsg = getCheekyTimeComment(new Date('2026-12-30T04:12:00'), 'English');
+  assert.match(lateMsg, /4:12|awake/i);
+  const lateHi = getCheekyTimeComment(new Date('2026-12-30T04:12:00'), 'Hinglish');
+  assert.match(lateHi, /so jao/i);
+
+  // Clock Bonk emitted by AgentBrain in Demo Mode
+  const timeReply = await demoBrain.respond('What time is it?');
+  assert.strictEqual(timeReply.skill, 'Clock Bonk');
+  assert.ok(timeReply.actions.some((a) => a.type === 'mischief' && a.kind === 'clock_bonk'));
+
+  // Edge Peek emitted by AgentBrain
+  const peekReply = await demoBrain.respond('Where are you? Hide!');
+  assert.ok(peekReply.actions.some((a) => a.type === 'mischief' && a.kind === 'edge_peek'));
+
+  // API key auto-detection (classic AIza + newer AQ. auth keys)
+  assert.strictEqual(looksLikeGeminiApiKey('AIzaSy' + 'A'.repeat(33)), true);
+  assert.strictEqual(looksLikeGeminiApiKey('AQ.' + 'B'.repeat(36)), true);
+  assert.strictEqual(looksLikeGeminiApiKey('not a key'), false);
+  const keyCheck = await verifyGeminiKey({ apiKey: 'AIzaSyTest', fetchImpl: async () => ({ ok: true }) });
+  assert.strictEqual(keyCheck.ok, true);
+
+  // Ollama detection & Wikipedia Q&A fallback
+  const ol = await detectOllama({ fetchImpl: async () => ({ ok: true, json: async () => ({ models: [{ name: 'llama3.2' }] }) }) });
+  assert.strictEqual(ol.available, true);
+  assert.strictEqual(ol.models[0], 'llama3.2');
+  const olAns = await askOllama({ prompt: 'Hi', model: 'llama3.2', fetchImpl: async () => ({ ok: true, json: async () => ({ response: 'Hello from local AI!' }) }) });
+  assert.strictEqual(olAns.text, 'Hello from local AI!');
+  const wikiAns = await answerFromWeb({
+    query: 'What is Taj Mahal?',
+    fetchImpl: async (url) => {
+      assert.match(url, /wikipedia\.org/);
+      return { ok: true, json: async () => ({ title: 'Taj Mahal', extract: 'The Taj Mahal is an ivory-white marble mausoleum in Agra, India.' }) };
+    }
+  });
+  assert.strictEqual(wikiAns.ok, true);
+  assert.match(wikiAns.summary, /Agra/i);
+
+  // Gemini Audio transcription helper
+  const tr = await transcribeWithGemini({
+    audioBase64: Buffer.from('fake-audio').toString('base64'),
+    apiKey: 'test-key',
+    fetchImpl: async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'namaste aura' }] } }] }) })
+  });
+  assert.strictEqual(tr.ok, true);
+  assert.strictEqual(tr.text, 'namaste aura');
+
   if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('All Aura v5.0 Auto-Language, Hindi/Hinglish, Nova Marketing & Video Studio, Ed25519 License, Continuous Chat, 5 Looks, Assistant & Team tests passed!');
+  console.log('All Aura v6.0 Mischief Engine, Real Voice Backend, Local AI/Ollama, API Auto-Connect, Auto-Language, Studio & Team tests passed!');
 }
 
 runTests().catch((err) => {

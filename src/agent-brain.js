@@ -2,6 +2,8 @@
 
 const { getCoreEthicsPrompt, evaluateRequest } = require('./ethics-guard');
 const { detectLanguage, buildLanguageInstruction, getLocalizedPhrase } = require('./lang-detect');
+const { askOllama, answerFromWeb } = require('./local-ai');
+const { getCheekyTimeComment } = require('./mischief-engine');
 
 const DEFAULT_MODEL = 'gemini-3.8-flash';
 const DEFAULT_WORKER_MODEL = 'gemini-3.5-flash-lite';
@@ -238,6 +240,17 @@ class AgentBrain {
     try {
       const liveReply = await this.callGeminiWithTools(prompt, apiKey);
       liveReply.detectedLang = langMeta;
+      const lowerP = prompt.toLowerCase();
+      liveReply.actions = Array.isArray(liveReply.actions) ? liveReply.actions : [];
+      if (/\b(time|samay|waqt|kitne baje|समय|वक्त|कितने बजे|heure|hora|zeit)\b/i.test(prompt) && !liveReply.actions.some((a) => a.type === 'mischief')) {
+        liveReply.actions.push({ type: 'mischief', kind: 'clock_bonk' });
+      } else if (/\b(mute|volume down|quieter|chup|awaz kam)\b/i.test(lowerP)) {
+        liveReply.actions.push({ type: 'mischief', kind: 'mute_tantrum' });
+      } else if (/\b(hide|peek|where are you|chup ja|kahan ho)\b/i.test(lowerP)) {
+        liveReply.actions.push({ type: 'mischief', kind: 'edge_peek' });
+      } else if (/^(?:open|launch|go to)\s+/i.test(prompt)) {
+        liveReply.actions.push({ type: 'mischief', kind: 'app_escort' });
+      }
       if (this.livingBrain && liveReply.source !== 'error' && liveReply.source !== 'stopped') {
         this.livingBrain.learnFromInteraction({ prompt, steps: liveReply.steps || [] });
       }
@@ -818,13 +831,20 @@ class AgentBrain {
       skill = 'Math';
       text = `${m[1]}% of ${m[2]} is ${Number(ans.toFixed(4))}.`;
     }
-    // 12. Auto-adapting multilingual everyday conversation
+    // 12. Auto-adapting multilingual everyday conversation + Desktop Mischief!
     else if (/^(hi|hello|hey|yo|namaste|namaskar|hola|bonjour|hallo|ciao|olá|नमस्ते|नमस्कार|good morning|suprabhat|good afternoon|good evening)\b/i.test(prompt.trim())) {
       const name = this.memory && this.memory.data.userName ? this.memory.data.userName : '';
       text = getLocalizedPhrase('greeting', langInfo, { name });
     } else if (/\b(time|samay|waqt|kitne baje|समय|वक्त|कितने बजे|heure|hora|zeit)\b/i.test(prompt)) {
-      const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      text = getLocalizedPhrase('time', langInfo, { time });
+      skill = 'Clock Bonk';
+      actions.push({ type: 'mischief', kind: 'clock_bonk' });
+      text = getCheekyTimeComment(new Date(), langInfo.name);
+    } else if (/\b(hide|peek|peekaboo|where are you|chup ja|kahan ho)\b/i.test(lower)) {
+      skill = 'Mischief';
+      actions.push({ type: 'mischief', kind: 'edge_peek' });
+      text = langInfo.name === 'Hinglish'
+        ? 'Peek-a-boo! Main yahin kone mein chup rahi hoon!'
+        : 'Peek-a-boo! I am hiding right over here on the edge!';
     } else if (/\b(date|day is it|today|aaj ki date|तारीख|आज क्या दिन|fecha)\b/i.test(prompt)) {
       const date = new Date().toLocaleDateString(langInfo.code || undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
       text = getLocalizedPhrase('date', langInfo, { date });
@@ -836,21 +856,40 @@ class AgentBrain {
       text = getLocalizedPhrase('help', langInfo);
     } else if (/\b(thank you|thanks|shukriya|dhanyawad|धन्यवाद|शुक्रिया|gracias|merci|danke)\b/i.test(prompt)) {
       text = getLocalizedPhrase('thanks', langInfo);
-    } else if (/\b(?:who is|who was|what is|what are|define|tell me about|explain)\s+(.+)/i.test(prompt) && this.skills && !trySafeArithmetic(prompt)) {
-      const q = prompt.replace(/^(?:who is|who was|what is|what are|define|tell me about|explain)\s+/i, '').replace(/[?.!]+$/, '').trim();
-      skill = 'Assistant Q&A';
-      const res = await this.skills.execute('web_search', { query: q });
-      if (res.step) steps.push(res.step);
-      text = res.result.ok && res.result.summary && !/No instant summary/i.test(res.result.summary)
-        ? res.result.summary
-        : `I checked the web for "${q}" — add your Gemini API key in Settings for full multi-language AI answers!`;
     } else {
       const mathReply = trySafeArithmetic(prompt);
-      text = mathReply || (
-        langInfo.name === 'Hinglish'
-          ? `Maine suna "${prompt}". Poori smart AI baat-cheet ke liye Settings mein Gemini key daaliye, ya weather, news, alarm, list, music aur promo video abhi try kariye!`
-          : `I heard "${prompt}". Try asking for weather, news, lists, alarms, music, marketing campaigns, promo videos, or add your Gemini API key in Settings for full AI conversations in ${langInfo.name}!`
-      );
+      if (mathReply) {
+        skill = 'Math';
+        text = mathReply;
+      } else {
+        // Try FREE local Ollama first if running on the user's PC!
+        const ollama = await askOllama({
+          prompt,
+          systemPrompt: this.buildSystemInstruction(prompt),
+          fetchImpl: this.fetchImpl
+        });
+        if (ollama.ok) {
+          skill = `Local AI (${ollama.model})`;
+          text = ollama.text;
+        } else {
+          // Next, try real Wikipedia (EN/HI) + DuckDuckGo Q&A — ZERO API key needed!
+          const web = await answerFromWeb({
+            query: prompt,
+            langCode: langInfo.code,
+            fetchImpl: this.fetchImpl
+          });
+          if (web.ok && web.summary) {
+            skill = 'Quick Answer';
+            steps.push(`Answered via ${web.provider}`);
+            text = web.summary;
+          } else {
+            skill = 'Local Mode';
+            text = langInfo.name === 'Hinglish'
+              ? `"${prompt}" ka direct jawab abhi offline nahi mila — aap weather, news, time (main clock par jaakar dikhaungi!), alarm, list, music ya Wikipedia sawal pooch sakte hain, ya Setup Guide se free Google key connect kar sakte hain.`
+              : `I could not find an instant offline answer for "${prompt}". Try asking a fact, weather, news, time (watch me bonk the clock!), alarms, lists, or open the Connect Guide for full free Gemini conversation.`;
+          }
+        }
+      }
     }
 
     this.recordTurn(prompt, text);

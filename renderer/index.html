@@ -96,15 +96,30 @@
           <input id="auto-edit-toggle" type="checkbox" />
         </label>
 
+        <div class="look-studio">
+          <div class="field-label">
+            <span>😜 Desktop Mischief (Taskbar Pranks)</span>
+            <button id="test-bonk-btn" class="inline-link-btn" type="button">Test Clock Bonk</button>
+          </div>
+          <select id="mischief-level-select" aria-label="Mischief level">
+            <option value="playful">Playful (Clock Bonk, Escort, Peek)</option>
+            <option value="chaos">Full Chaos (Playful + Extra Pranks)</option>
+            <option value="off">Off (Calm Desk Mode)</option>
+          </select>
+        </div>
+
         <label class="field">
           <span class="field-label">
             Gemini API Key
-            <span id="key-status-tag" class="status-tag">Demo Mode</span>
+            <span>
+              <button id="open-guide-btn" class="inline-link-btn" type="button">🔑 Setup Guide</button>
+              <span id="key-status-tag" class="status-tag">Local Mode</span>
+            </span>
           </span>
           <input
             id="api-key-input"
             type="password"
-            placeholder="Paste new key (stored encrypted by OS)"
+            placeholder="Paste key or use 15s Setup Guide"
             autocomplete="off"
           />
         </label>
@@ -272,6 +287,24 @@
       </div>
     </div>
 
+    <!-- Guided 15-Second API Connection Wizard (Smart Clipboard Auto-Connect!) -->
+    <div id="setup-guide" class="setup-guide interactive hidden" role="dialog" aria-label="Connect Aura AI">
+      <div class="settings-header" style="padding:0 0 6px;border-bottom:1px solid rgba(148,210,255,0.16);">
+        <span class="settings-title">🔑 Connect Free Gemini AI (15s Guide)</span>
+        <button id="guide-close-btn" class="icon-btn icon-btn-sm" type="button" title="Close guide" aria-label="Close">×</button>
+      </div>
+      <div class="guide-step"><strong>Step 1:</strong> Click below to open Google AI Studio and sign in with Google.<br><button id="guide-open-studio-btn" class="primary-btn" type="button" style="margin-top:6px;">Open Google AI Studio ↗</button></div>
+      <div class="guide-step"><strong>Step 2:</strong> Click <em>Create API key</em> → <em>Copy</em>. (Google creates a restricted auth key automatically.)</div>
+      <div class="guide-step"><strong>Step 3:</strong> Come right back here — <strong>Aura auto-detects your copied key</strong> and encrypts it safely! Or paste below:
+        <div class="look-row" style="margin-top:6px;">
+          <input id="guide-key-input" type="password" placeholder="Paste key (AIza… or AQ.…)" autocomplete="off" />
+          <button id="guide-verify-btn" class="mini-pill-btn" type="button">Connect</button>
+        </div>
+      </div>
+      <div id="guide-status" class="guide-status">Waiting for copied key… (Free local mode already works!)</div>
+      <div id="guide-ollama-status" class="look-status">Checking for local Ollama AI…</div>
+    </div>
+
     <!-- Active Countdown Timer / Pomodoro Chip -->
     <div id="timer-chip" class="timer-chip interactive hidden" role="status" aria-live="polite">
       <span class="timer-dot"></span>
@@ -288,9 +321,12 @@
         <span id="team-pill" class="skill-pill hidden">Team: 0</span>
         <span id="skill-pill" class="skill-pill hidden"></span>
         <button id="stop-btn" class="stop-btn hidden" type="button" title="Stop Aura and all helpers (Esc)">⏹ Stop</button>
-        <span id="mode-pill" class="mode-pill">Demo</span>
+        <span id="mode-pill" class="mode-pill">Local</span>
       </div>
       <p id="bubble-text" class="bubble-text">Hi! I'm Aura. What would you like me to do?</p>
+      <div id="voice-wave" class="voice-wave hidden" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
       <div id="step-log" class="step-log hidden"></div>
       <div id="feedback-row" class="feedback-row hidden">
         <span class="fb-hint">Teach my brain:</span>
@@ -298,10 +334,10 @@
         <button id="fb-down" class="fb-btn" type="button" title="Improve — teach me a correction">👎</button>
       </div>
       <div id="assistant-chips" class="assistant-chips" aria-label="Quick assistant actions">
-        <button class="chip-btn" type="button" data-prompt="Good morning">☀ Briefing</button>
+        <button class="chip-btn" type="button" data-prompt="What time is it?">⏰ Time</button>
         <button class="chip-btn" type="button" data-prompt="What's the weather?">🌦 Weather</button>
         <button class="chip-btn" type="button" data-prompt="Latest news">📰 News</button>
-        <button class="chip-btn" type="button" data-prompt="Make a promo video">🎬 Promo</button>
+        <button id="guide-chip-btn" class="chip-btn" type="button">🔑 Connect</button>
       </div>
       <p id="transcript-line" class="transcript-line hidden"></p>
     </div>

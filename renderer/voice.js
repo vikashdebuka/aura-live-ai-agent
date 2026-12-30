@@ -26,6 +26,7 @@
       this.isSpeaking = false;
       this.muted = false;
       this.continuousChat = false;
+      this.useGeminiAudio = false;
       this.rate = 1.0;
       this.voiceName = '';
       this.lang = 'auto';
@@ -33,13 +34,14 @@
       this.autoAdaptLang = true;
 
       this.mediaStream = null;
+      this.mediaRecorder = null;
       this.audioContext = null;
       this.analyser = null;
       this.levelRaf = null;
       this.voices = [];
 
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      this.sttSupported = Boolean(SpeechRec);
+      this.sttSupported = Boolean(SpeechRec || (window.auraAPI && (window.auraAPI.listenWindowsSpeech || window.auraAPI.transcribeAudio)) || typeof window.MediaRecorder !== 'undefined');
       this.ttsSupported = Boolean(window.speechSynthesis);
 
       if (this.ttsSupported) {
@@ -55,7 +57,7 @@
       return this.voices;
     }
 
-    configure({ muted, rate, voiceName, lang, continuousChat }) {
+    configure({ muted, rate, voiceName, lang, continuousChat, useGeminiAudio }) {
       if (typeof muted === 'boolean') this.muted = muted;
       if (typeof rate === 'number' && Number.isFinite(rate)) {
         this.rate = Math.max(0.7, Math.min(1.5, rate));
@@ -67,6 +69,7 @@
         if (!this.autoAdaptLang) this.activeLang = this.lang;
       }
       if (typeof continuousChat === 'boolean') this.continuousChat = continuousChat;
+      if (typeof useGeminiAudio === 'boolean') this.useGeminiAudio = useGeminiAudio;
       if (this.muted) {
         this.stopSpeaking();
       }
@@ -211,97 +214,216 @@
       this.onAudioLevel(0);
     }
 
-    startListening() {
+    async startListening() {
       this.stopSpeaking();
+      if (this.isListening) return true;
 
-      if (!this.sttSupported) {
-        this.onError('Voice recognition is unavailable here — you can type your message below.');
+      const api = window.auraAPI;
+      const useGeminiAudio = Boolean(
+        api && api.transcribeAudio && this.useGeminiAudio &&
+        navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
+        typeof window.MediaRecorder !== 'undefined'
+      );
+
+      // Path 1: Real mic capture + live VAD -> Gemini Audio (Hindi, Hinglish & all languages!)
+      if (useGeminiAudio) {
+        return this.startVadRecording();
+      }
+
+      // Path 2: Zero-key offline Windows built-in Speech Recognition (System.Speech)!
+      if (api && api.listenWindowsSpeech) {
+        this.isListening = true;
+        this.onStateChange('listening');
+        this.onInterim(this.continuousChat ? 'Listening (Windows offline ear)...' : 'Listening...');
+        this.startMicMeter();
+        try {
+          const res = await api.listenWindowsSpeech({ timeoutSec: 8 });
+          this.isListening = false;
+          this.stopMicMeter();
+          if (res && res.ok && res.text && res.text.trim()) {
+            this.playDoneChime();
+            this.onFinal(res.text.trim());
+          } else if (res && res.ok && this.continuousChat) {
+            this.onSilence();
+          } else if (res && res.unsupported) {
+            this.onError('Offline mic uses Windows Speech (or connect a free Gemini key in Setup Guide for voice in any language).');
+          } else if (this.continuousChat) {
+            this.onSilence();
+          } else {
+            this.onStateChange('idle');
+          }
+          return true;
+        } catch {
+          this.isListening = false;
+          this.stopMicMeter();
+          this.onStateChange('idle');
+          return false;
+        }
+      }
+
+      this.onError('Click "Connect API" for multilingual voice, or type below!');
+      return false;
+    }
+
+    async startVadRecording() {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        this.isListening = false;
+        this.onError('Microphone blocked — allow mic access in Windows Settings or type below.');
         return false;
       }
 
-      if (this.isListening) return true;
+      this.mediaStream = stream;
+      const chunks = [];
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+      const mimeType = preferredTypes.find((t) => window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(t)) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      this.mediaRecorder = recorder;
+      this.isListening = true;
+      this.onStateChange('listening');
+      this.onInterim(this.continuousChat ? 'Listening hands-free...' : 'Listening...');
 
-      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      const recognition = new SpeechRec();
-      recognition.lang = this.getRecognitionLang();
-      recognition.interimResults = true;
-      recognition.continuous = false;
-      recognition.maxAlternatives = 1;
+      let heardSpeech = false;
+      let lastSpeechAt = Date.now();
+      const startedAt = Date.now();
+      let stoppedManually = false;
+      this._cancelCurrentVad = () => { stoppedManually = true; };
 
-      let finalTranscript = '';
-      let hadNoSpeech = false;
-
-      recognition.onstart = () => {
-        this.isListening = true;
-        this.onStateChange('listening');
-        this.onInterim(this.continuousChat ? 'Hands-free listening...' : 'Listening...');
-        this.startMicMeter();
-      };
-
-      recognition.onresult = (event) => {
-        let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const piece = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
-            finalTranscript += piece;
-          } else {
-            interim += piece;
-          }
+      // Live audio level + Voice Activity Detection
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          this.audioContext = new AudioCtx();
+          const source = this.audioContext.createMediaStreamSource(stream);
+          this.analyser = this.audioContext.createAnalyser();
+          this.analyser.fftSize = 256;
+          source.connect(this.analyser);
+          const data = new Uint8Array(this.analyser.frequencyBinCount);
+          const pump = () => {
+            if (!this.analyser || !this.isListening) return;
+            this.analyser.getByteFrequencyData(data);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) sum += data[i];
+            const lvl = Math.min(1, sum / data.length / 85);
+            this.onAudioLevel(lvl);
+            const now = Date.now();
+            if (lvl > 0.14) {
+              heardSpeech = true;
+              lastSpeechAt = now;
+            }
+            // Auto-stop ~1.25s after user finishes talking, or max 10s
+            if (heardSpeech && now - lastSpeechAt > 1250 && now - startedAt > 900) {
+              this.stopListening(true);
+              return;
+            }
+            if (!heardSpeech && now - startedAt > 6500) {
+              this.stopListening(true);
+              return;
+            }
+            if (now - startedAt > 11000) {
+              this.stopListening(true);
+              return;
+            }
+            this.levelRaf = requestAnimationFrame(pump);
+          };
+          pump();
+        } catch {
+          // ignore meter error
         }
-        const preview = (finalTranscript || interim).trim();
-        if (preview) this.onInterim(`"${preview}"`);
+      }
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
 
-      recognition.onerror = (event) => {
-        const code = event && event.error;
-        if (code === 'no-speech') {
-          hadNoSpeech = true;
-          if (!this.continuousChat) {
-            this.onError('Did not catch anything. Click me to try again.');
-          }
-        } else if (code === 'not-allowed' || code === 'service-not-allowed') {
-          this.onError('Microphone permission blocked. You can allow mic access or type below.');
-        } else if (code === 'network') {
-          this.onError('Speech service needs internet — you can type your request below.');
-        } else if (code !== 'aborted') {
-          this.onError(`Mic error (${code}). You can also type your message below.`);
-        }
-      };
-
-      recognition.onend = () => {
+      recorder.onstop = async () => {
         this.isListening = false;
+        this.mediaRecorder = null;
         this.stopMicMeter();
-        const cleaned = finalTranscript.trim();
-        if (cleaned) {
-          this.onFinal(cleaned);
-        } else if (hadNoSpeech && this.continuousChat) {
-          this.onSilence();
-        } else {
+        if (stoppedManually) {
           this.onStateChange('idle');
+          return;
+        }
+        if (!heardSpeech || !chunks.length) {
+          if (this.continuousChat) this.onSilence();
+          else this.onStateChange('idle');
+          return;
+        }
+        this.playDoneChime();
+        this.onStateChange('thinking');
+        this.onInterim('Transcribing...');
+        try {
+          const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+          const buf = await blob.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = '';
+          for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+          const base64 = btoa(binary);
+          const tr = await window.auraAPI.transcribeAudio({
+            audioBase64: base64,
+            mimeType: blob.type || 'audio/webm',
+            langHint: this.lang || 'auto'
+          });
+          if (tr && tr.ok && tr.text && tr.text.trim()) {
+            this.onFinal(tr.text.trim());
+          } else if (this.continuousChat) {
+            this.onSilence();
+          } else {
+            this.onStateChange('idle');
+          }
+        } catch {
+          if (this.continuousChat) this.onSilence();
+          else this.onError('Could not transcribe audio.');
         }
       };
 
-      this.recognition = recognition;
       try {
-        recognition.start();
+        recorder.start(200);
         return true;
       } catch {
         this.isListening = false;
-        this.onError('Could not start microphone. Type below instead.');
+        this.stopMicMeter();
+        this.onError('Could not start recording.');
         return false;
       }
     }
 
-    stopListening() {
+    stopListening(keepResult = false) {
+      if (!keepResult && this._cancelCurrentVad) {
+        this._cancelCurrentVad();
+      }
+      if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+        try { this.mediaRecorder.stop(); } catch { /* ignore */ }
+      }
       if (this.recognition && this.isListening) {
-        try {
-          this.recognition.stop();
-        } catch {
-          // ignore
-        }
+        try { this.recognition.stop(); } catch { /* ignore */ }
       }
       this.isListening = false;
       this.stopMicMeter();
+    }
+
+    playDoneChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(780, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(520, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.06, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.19);
+        setTimeout(() => ctx.close().catch(() => {}), 260);
+      } catch {
+        // optional
+      }
     }
 
     playWakeChime() {

@@ -1,6 +1,19 @@
-# Aura v5.0 — Auto-Adapting AI Co-Founder, Marketing & Video Studio
+# Aura v6.0 — Living Desktop Alexa/Google Home + Mischief Engine
 
-Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion — **everyday voice AI assistant, Marketing & Promo Video Studio (Nova), and Autonomous Boss Creature Team** in one app with **no app background**.
+Aura is a transparent, frameless, always-on-top **Electron** desktop AI companion that **genuinely listens, answers with or without an API key, roams playfully across your Windows screen**, and leads a customizable **creature team + Marketing & Video Studio**.
+
+## What's New in v6.0
+- **Real Working Electron Voice Pipeline (`src/voice-backend.js`, `renderer/voice.js`):** Replaces Chromium's broken `webkitSpeechRecognition` inside `.exe` builds with:
+  - **Gemini Audio Direct** (when connected) — real `MediaRecorder` + live Voice Activity Detection (auto-stops after speaking) → accurate Hindi, Hinglish, and 20+ language transcription in one call.
+  - **Free Offline Windows Speech (`System.Speech`)** — works on Windows 10/11 with **zero API key and zero internet**.
+- **Echo / Google Home Desktop Polish:** Live 5-bar dancing voice waveform, soft *wake* and *done* chimes, glowing listening bubble, and calm quick-action chips (`⏰ Time`, `🌦 Weather`, `📰 News`, `🔑 Connect`).
+- **15-Second Guided API Connection + Smart Clipboard Auto-Connect:** Click **`🔑 Connect`** (or opens cleanly once on first launch) → **Open Google AI Studio** → copy your key → **Aura auto-detects it from your clipboard, verifies it live against Google, encrypts it with Windows DPAPI, and connects automatically!**
+- **Real Answers *Without* an API Key (`src/local-ai.js`):** Auto-detects **Ollama** if running locally (`127.0.0.1:11434`), falls back to **Wikipedia (EN/HI) + DuckDuckGo Instant Answers** + weather/news/math/lists/alarms — no nagging *"Add your API key"* dead-ends!
+- **Desktop Mischief Engine (`src/mischief-engine.js`):** Physically glides across your real desktop to act out answers!
+  - **Taskbar Clock Bonk** (*"What time is it?"*) → Dashes down to your bottom-right taskbar clock, bounces/bonks it, and points: *"Look right here — it's 4:12 AM!"* (with cheeky late-night comments!).
+  - **App Escort** (*"Open YouTube / VS Code"*) → Zooms toward the taskbar as apps launch.
+  - **Edge Peek** (*"Hide"* / *"Peek"* / *"Where are you?"*) → Peeks shyly from the edge of your monitor!
+  - Controlled anytime via **Settings → Desktop Mischief** (`Playful`, `Full Chaos`, `Off`) + **`Test Clock Bonk`** button.
 
 ## What's New in v5.0
 - **Auto-Adapting All Languages (`src/lang-detect.js`):** Start speaking or typing in **Hindi (हिन्दी or Hinglish), Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Spanish, French, German, Arabic, Russian, Japanese, Korean, Chinese, Portuguese, Italian, Turkish, Indonesian, or English** — Aura automatically detects your language, adapts her reply, **switches her TTS voice**, and updates her listening locale on the fly!

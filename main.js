@@ -28,13 +28,23 @@ const { CheckpointStore } = require('./src/checkpoints');
 const { evaluateCommand } = require('./src/ethics-guard');
 const { getLicenseSummary, verifyLicenseKey } = require('./src/license-guard');
 const { LivingBrain } = require('./src/living-brain');
+const { detectOllama, looksLikeGeminiApiKey, verifyGeminiKey } = require('./src/local-ai');
 const { MarketingStudio } = require('./src/marketing-studio');
 const { MemoryStore } = require('./src/memory-store');
+const {
+  normalizeMischiefLevel,
+  computeClockBonkTarget,
+  computeAppEscortTarget,
+  computeEdgePeekTarget,
+  interpolatePath,
+  shouldRunMischief
+} = require('./src/mischief-engine');
 const { decodeSecret, encodeSecret, maskApiKey } = require('./src/secret-store');
 const { createSkillExecutor } = require('./src/skills');
 const { TeamManager } = require('./src/team-manager');
 const { createTrayIconBuffer } = require('./src/tray-icon');
 const { checkForUpdates } = require('./src/updater');
+const { transcribeWithGemini, listenWithWindowsSpeech } = require('./src/voice-backend');
 
 const OVERLAY_WIDTH = 415;
 const OVERLAY_HEIGHT = 580;
@@ -50,6 +60,8 @@ const DEFAULT_CONFIG = {
   model: DEFAULT_MODEL,
   workerModel: DEFAULT_WORKER_MODEL,
   personality: 'buddy',
+  mischiefLevel: 'playful',
+  setupGuideSeen: false,
   workspaceDir: '',
   autoEditWorkspace: false,
   wakeWordEnabled: false,
@@ -428,6 +440,8 @@ function getPublicConfig() {
     model: config.model,
     workerModel: config.workerModel || DEFAULT_WORKER_MODEL,
     personality: config.personality || 'buddy',
+    mischiefLevel: normalizeMischiefLevel(config.mischiefLevel),
+    setupGuideSeen: Boolean(config.setupGuideSeen),
     workspaceDir: config.workspaceDir || '',
     autoEditWorkspace: Boolean(config.autoEditWorkspace),
     wakeWordEnabled: Boolean(config.wakeWordEnabled),
@@ -767,6 +781,93 @@ function setupIpc() {
       if (auditLog) auditLog.record({ actor: 'User', event: 'license_activated', detail: res.tier });
     }
     return { ...res, license: getLicenseSummary(res.valid ? String(key || '').trim() : config.licenseKey) };
+  });
+
+  // --- v6.0 Real Working Voice Pipeline (Gemini Audio + Free Windows System.Speech) ---
+  ipcMain.handle('voice:transcribe', async (_e, { audioBase64, mimeType, langHint } = {}) => {
+    const key = brain ? brain.getActiveApiKey() : config.apiKey;
+    return transcribeWithGemini({
+      audioBase64,
+      mimeType,
+      apiKey: key,
+      model: normalizeModelId(config.workerModel, DEFAULT_WORKER_MODEL),
+      langHint: langHint || config.sttLang || 'auto'
+    });
+  });
+
+  ipcMain.handle('voice:listen-windows', async (_e, { timeoutSec } = {}) => {
+    return listenWithWindowsSpeech({ timeoutSec: timeoutSec || 8 });
+  });
+
+  // --- v6.0 Guided API Connection + Smart Clipboard Auto-Connect ---
+  ipcMain.handle('api:open-ai-studio', () => shell.openExternal('https://aistudio.google.com/apikey'));
+  ipcMain.handle('api:check-clipboard-key', () => {
+    const raw = String(clipboard.readText() || '').trim();
+    const found = looksLikeGeminiApiKey(raw);
+    return { found, preview: found ? maskApiKey(raw) : '', apiKey: found ? raw : '' };
+  });
+  ipcMain.handle('api:verify-and-save-key', async (_e, { apiKey } = {}) => {
+    const clean = String(apiKey || '').trim();
+    const check = await verifyGeminiKey({ apiKey: clean });
+    if (!check.ok) return check;
+    const saved = saveConfig({ apiKey: clean, setupGuideSeen: true });
+    if (auditLog) auditLog.record({ actor: 'User', event: 'api_connected', detail: 'Gemini verified & encrypted' });
+    return { ok: true, config: saved };
+  });
+  ipcMain.handle('ai:check-ollama', () => detectOllama());
+
+  // --- v6.0 Physical Desktop Mischief Engine (Clock Bonk, App Escort, Edge Peek) ---
+  let mischiefBusy = false;
+  function animateWindowTo(target, steps = 18, stepMs = 16) {
+    return new Promise((resolve) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return resolve();
+      const [sx, sy] = mainWindow.getPosition();
+      const points = interpolatePath({ x: sx, y: sy }, target, steps);
+      let idx = 0;
+      const timer = setInterval(() => {
+        if (!mainWindow || mainWindow.isDestroyed() || idx >= points.length) {
+          clearInterval(timer);
+          return resolve();
+        }
+        const pt = points[idx++];
+        mainWindow.setPosition(pt.x, pt.y);
+        repositionAllHelpers();
+      }, stepMs);
+    });
+  }
+
+  ipcMain.handle('mischief:run', async (_e, { kind = 'clock_bonk', force = false } = {}) => {
+    if (!mainWindow || mainWindow.isDestroyed() || mischiefBusy) return { ok: false, skipped: true };
+    if (!force && !shouldRunMischief(config.mischiefLevel, kind)) return { ok: false, skipped: true };
+
+    mischiefBusy = true;
+    const [homeX, homeY] = mainWindow.getPosition();
+    const area = screen.getDisplayNearestPoint({ x: homeX, y: homeY }).workArea;
+
+    try {
+      if (kind === 'clock_bonk') {
+        const target = computeClockBonkTarget(area, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+        await animateWindowTo(target, 20, 15);
+        // Playful double-bonk bounce beside the Windows taskbar clock!
+        await animateWindowTo({ x: target.x + 6, y: target.y - 16 }, 5, 22);
+        await animateWindowTo(target, 5, 22);
+        await new Promise((r) => setTimeout(r, 2800));
+        await animateWindowTo({ x: homeX, y: homeY }, 18, 16);
+      } else if (kind === 'app_escort') {
+        const target = computeAppEscortTarget(area, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+        await animateWindowTo(target, 16, 15);
+        await new Promise((r) => setTimeout(r, 1100));
+        await animateWindowTo({ x: homeX, y: homeY }, 16, 15);
+      } else if (kind === 'edge_peek') {
+        const target = computeEdgePeekTarget(area, OVERLAY_WIDTH, OVERLAY_HEIGHT, 'right', homeY);
+        await animateWindowTo(target, 14, 16);
+        await new Promise((r) => setTimeout(r, 2200));
+        await animateWindowTo({ x: homeX, y: homeY }, 14, 16);
+      }
+      return { ok: true, kind };
+    } finally {
+      mischiefBusy = false;
+    }
   });
   ipcMain.handle('memory:clear', () => { if (memory) memory.clear(); return getPublicConfig(); });
   ipcMain.handle('config:get', () => getPublicConfig());
